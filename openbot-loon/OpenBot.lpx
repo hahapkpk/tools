@@ -1,0 +1,29 @@
+#!name = OpenBot 网络兼容
+#!desc = 修复 Loon 开启时 OpenBot WebRTC 重连异常：真实 IP、直连、TUN/HTTP Proxy 绕过及 MITM 排除。启用前停用原 OpenBot PROXY 分流订阅。
+#!author = hahapkpk
+#!homepage = https://github.com/hahapkpk/tools/tree/main/openbot-loon
+#!system = iOS,iPadOS
+#!date = 2026-11-29
+#!tag = 网络优化,OpenBot
+#!type = normal
+
+# 官方建议：https://github.com/nightly-labs/openbot/blob/main/docs/TROUBLESHOOTING.md
+# 仅针对 OpenBot；不修改全局 DNS、UDP fallback、STUN 或 IPv6 设置。
+# TURN 中继 IP 来自本次抓包，可能随服务器调度改变。
+# 不添加 Cloudflare/GitHub Pages 共享 IP 段。
+
+[General]
+real-ip = openbot.run,*.openbot.run,openbot.site,*.openbot.site
+bypass-tun = openbot.run,*.openbot.run,openbot.site,*.openbot.site,172.255.212.149/32
+skip-proxy = openbot.run,*.openbot.run,openbot.site,*.openbot.site,172.255.212.149/32
+
+[Rule]
+DOMAIN-SUFFIX,openbot.run,DIRECT
+DOMAIN-SUFFIX,openbot.site,DIRECT
+IP-CIDR,172.255.212.149/32,DIRECT,no-resolve
+IP-CIDR,23.106.44.143/32,DIRECT,no-resolve
+IP-CIDR,23.106.243.56/32,DIRECT,no-resolve
+IP-CIDR,95.216.243.233/32,DIRECT,no-resolve
+
+[MitM]
+hostname = -openbot.run,-*.openbot.run,-openbot.site,-*.openbot.site
