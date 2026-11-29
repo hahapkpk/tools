@@ -1,0 +1,5 @@
+# OpenBot 服务直连（策略组：DIRECT）
+# 更新：2026-11-29
+# 用途：想让 OpenBot 流量绕过代理、走本地网络时订阅这一份。
+DOMAIN-SUFFIX,openbot.run,DIRECT
+DOMAIN-SUFFIX,openbot.site,DIRECT

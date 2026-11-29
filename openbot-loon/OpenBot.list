@@ -1,0 +1,6 @@
+# OpenBot 服务分流（策略组：PROXY）
+# 更新：2026-11-29
+# 说明：DOMAIN-SUFFIX 已覆盖 openbot.run 与 openbot.site 的全部子域。
+# 若你的配置里没有名为 PROXY 的策略组，请改用 OpenBot.plugin（安装时可自选策略组）。
+DOMAIN-SUFFIX,openbot.run,PROXY
+DOMAIN-SUFFIX,openbot.site,PROXY

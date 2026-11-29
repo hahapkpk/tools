@@ -1,0 +1,15 @@
+#!name = OpenBot 服务分流
+#!desc = 把 OpenBot 云端服务（openbot.run）与托管站（openbot.site）的流量交给你在安装时选择的策略组，iPhone/iPad 上的 OpenBot App、网页端可正常连回电脑。
+#!author = hahapkpk
+#!homepage = https://github.com/hahapkpk/tools/tree/main/openbot-loon
+#!icon = https://openbot.run/icon-512x512.png
+#!tag = OpenBot,AI,分流
+#!system = iOS,iPadOS,macOS
+#!date = 2026-11-29
+#!type = normal
+
+[Rule]
+# 主域 + 全部子域：api / analytics / discord / nearintents / status / www
+DOMAIN-SUFFIX,openbot.run,PROXY
+# 托管站点，泛解析（任意子域都指向同一 Cloudflare 入口）
+DOMAIN-SUFFIX,openbot.site,PROXY
