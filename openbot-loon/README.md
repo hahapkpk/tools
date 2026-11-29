@@ -34,7 +34,10 @@
 | `nearintents.openbot.run` | 额度 / 支付相关跳转 | `104.21.46.68`、`172.67.136.14` |
 | `updates.openbot.run` | 更新检查 | `104.21.46.68`、`172.67.136.14` |
 | `mail.openbot.run` | 邮件相关跳转 | `104.21.46.68`、`172.67.136.14` |
-| `signal.openbot.run`、`turn.openbot.run` | 手机 ↔ 电脑的 WebRTC 信令 / TURN 中继（443、3478、5349） | `95.216.243.233`（Hetzner 独立机） |
+| `signal.openbot.run`、`turn.openbot.run` | WebRTC 信令 / TURN 中继（443、3478、5349，STUN 实测可用） | `95.216.243.233`（欧洲主节点） |
+| `signal-sg.openbot.run`、`turn-sg.openbot.run` | 新加坡 TURN 节点 | `172.255.212.149`（Leaseweb SG） |
+| `signal-us.openbot.run`、`turn-us.openbot.run` | 美国 TURN 节点 | `23.106.44.143` |
+| `signal-au.openbot.run`、`turn-au.openbot.run` | 澳洲 TURN 节点 | `23.106.243.56` |
 | `openbot.site` / `*.openbot.site` | 静态站点托管（泛解析，任意子域同一入口） | `104.21.68.194`、`172.67.198.13` |
 | `status.openbot.run` | 服务状态页（GitHub Pages） | `185.199.108.153`、`185.199.109.153`、`185.199.110.153`、`185.199.111.153` |
 
@@ -44,7 +47,7 @@
 
 `104.21.x.x`、`172.67.x.x` 是 Cloudflare 全站共用地址，几十万个网站都在上面。写成 `IP-CIDR` 会把无关流量一起代理或直连，所以默认规则优先用 `DOMAIN-SUFFIX`。域名规则也不会因为 CDN 换 IP 失效。
 
-`95.216.243.233` 是 OpenBot 自己的 TURN 服务器，按 IP 放行不会误伤，可以放心用。
+`95.216.243.233`、`172.255.212.149`、`23.106.44.143`、`23.106.243.56` 这四台是 OpenBot 的 TURN 中继，按 IP 放行不会误伤，可以放心用。
 
 `OpenBot-All.list` 里两类都给了，域名规则在前、IP 规则在后，命中即停。
 

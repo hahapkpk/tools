@@ -1,5 +1,5 @@
 # OpenBot 分流规则（域名 + IP）
-# 生成时间：2026-11-29 13:48    策略：PROXY
+# 生成时间：2026-11-29 13:59    策略：PROXY
 # 由 gen-openbot-list.ps1 生成，重跑脚本即可刷新；换策略改 -Policy 参数或全局替换策略名
 # 注意：104.21/172.67 段为 Cloudflare 共享 Anycast，IP 规则会牵连其它站点，优先用域名规则
 
@@ -8,11 +8,14 @@ DOMAIN-SUFFIX,openbot.run,PROXY
 DOMAIN-SUFFIX,openbot.site,PROXY
 
 # ---- IPv4 ----
+IP-CIDR,23.106.44.143/32,PROXY,no-resolve
+IP-CIDR,23.106.243.56/32,PROXY,no-resolve
 IP-CIDR,95.216.243.233/32,PROXY,no-resolve
 IP-CIDR,104.21.46.68/32,PROXY,no-resolve
 IP-CIDR,104.21.68.194/32,PROXY,no-resolve
 IP-CIDR,172.67.136.14/32,PROXY,no-resolve
 IP-CIDR,172.67.198.13/32,PROXY,no-resolve
+IP-CIDR,172.255.212.149/32,PROXY,no-resolve
 IP-CIDR,185.199.108.153/32,PROXY,no-resolve
 IP-CIDR,185.199.109.153/32,PROXY,no-resolve
 IP-CIDR,185.199.110.153/32,PROXY,no-resolve

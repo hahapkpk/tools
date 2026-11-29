@@ -35,6 +35,12 @@ $hosts = @(
     "mail.openbot.run",
     "signal.openbot.run",
     "turn.openbot.run",
+    "signal-sg.openbot.run",
+    "turn-sg.openbot.run",
+    "signal-us.openbot.run",
+    "turn-us.openbot.run",
+    "signal-au.openbot.run",
+    "turn-au.openbot.run",
     "openbot.site",
     "www.openbot.site",
     "api.openbot.site"
