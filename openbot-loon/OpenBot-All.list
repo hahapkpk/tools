@@ -1,32 +1,57 @@
 # OpenBot 分流规则（域名 + IP）
-# 生成时间：2026-11-29 13:59    策略：PROXY
-# 由 gen-openbot-list.ps1 生成，重跑脚本即可刷新；换策略改 -Policy 参数或全局替换策略名
-# 注意：104.21/172.67 段为 Cloudflare 共享 Anycast，IP 规则会牵连其它站点，优先用域名规则
+# 更新：2026-11-29；保留原策略 PROXY（建议在 Loon 订阅中选择 DIRECT 测试）
+# 依据：OpenBot 官方网络排查文档、原 DNS 解析结果、2026-11-29 WebRTC 抓包
+# https://github.com/nightly-labs/openbot/blob/main/docs/TROUBLESHOOTING.md
+# 域名后缀覆盖全部子域（含 api、analytics、signal、turn 及区域节点）。
+# DIRECT 仍经过 Loon TUN；如长连接异常，还需在主配置排除 Fake IP，并按需 bypass-tun。
+# 仅对 OpenBot 使用真实 IP：real-ip 追加 openbot.run,*.openbot.run,openbot.site,*.openbot.site
+# 规则订阅无法自行修改 [General] 或 [MitM]。
+# 本文件保留原解析结果；共享 CDN IP 默认注释，避免误分流其他站点。
 
-# ---- 域名 ----
+# ---- OpenBot 域名 ----
 DOMAIN-SUFFIX,openbot.run,PROXY
 DOMAIN-SUFFIX,openbot.site,PROXY
+# 已知服务（已由后缀规则覆盖，不重复添加）
+# api.openbot.run / analytics.openbot.run / signal.openbot.run / turn.openbot.run
+# signal-sg.openbot.run / turn-sg.openbot.run
+# signal-us.openbot.run / turn-us.openbot.run
+# signal-au.openbot.run / turn-au.openbot.run
+# status.openbot.run / updates.openbot.run
 
-# ---- IPv4 ----
+# ---- WebRTC TURN 中继（抓包确认，可能动态变更）----
+IP-CIDR,172.255.212.149/32,PROXY,no-resolve
+# TURN/STUN: UDP/TCP 3478；TLS TCP 5349；中继端口动态协商
+# 不按全局端口匹配，不添加 ICE host/srflx/raddr 地址。
+
+# ---- 其他 IPv4（原 DNS 解析结果；尚未独立确认均为 OpenBot 专用）----
 IP-CIDR,23.106.44.143/32,PROXY,no-resolve
 IP-CIDR,23.106.243.56/32,PROXY,no-resolve
 IP-CIDR,95.216.243.233/32,PROXY,no-resolve
-IP-CIDR,104.21.46.68/32,PROXY,no-resolve
-IP-CIDR,104.21.68.194/32,PROXY,no-resolve
-IP-CIDR,172.67.136.14/32,PROXY,no-resolve
-IP-CIDR,172.67.198.13/32,PROXY,no-resolve
-IP-CIDR,172.255.212.149/32,PROXY,no-resolve
-IP-CIDR,185.199.108.153/32,PROXY,no-resolve
-IP-CIDR,185.199.109.153/32,PROXY,no-resolve
-IP-CIDR,185.199.110.153/32,PROXY,no-resolve
-IP-CIDR,185.199.111.153/32,PROXY,no-resolve
 
-# ---- IPv6 ----
-IP-CIDR6,2606:4700:3035::ac43:c60d/128,PROXY,no-resolve
-IP-CIDR6,2606:4700:3037::6815:2e44/128,PROXY,no-resolve
-IP-CIDR6,2606:4700:3037::6815:44c2/128,PROXY,no-resolve
-IP-CIDR6,2606:4700:3037::ac43:880e/128,PROXY,no-resolve
-IP-CIDR6,2606:50c0:8000::153/128,PROXY,no-resolve
-IP-CIDR6,2606:50c0:8001::153/128,PROXY,no-resolve
-IP-CIDR6,2606:50c0:8002::153/128,PROXY,no-resolve
-IP-CIDR6,2606:50c0:8003::153/128,PROXY,no-resolve
+# ---- Cloudflare 共享 IPv4（仅供诊断，默认不启用）----
+# IP-CIDR,104.21.46.68/32,PROXY,no-resolve
+# IP-CIDR,104.21.68.194/32,PROXY,no-resolve
+# IP-CIDR,172.67.136.14/32,PROXY,no-resolve
+# IP-CIDR,172.67.198.13/32,PROXY,no-resolve
+
+# ---- GitHub Pages 共享 IPv4（仅供诊断，默认不启用）----
+# IP-CIDR,185.199.108.153/32,PROXY,no-resolve
+# IP-CIDR,185.199.109.153/32,PROXY,no-resolve
+# IP-CIDR,185.199.110.153/32,PROXY,no-resolve
+# IP-CIDR,185.199.111.153/32,PROXY,no-resolve
+
+# ---- Cloudflare 共享 IPv6（仅供诊断，默认不启用）----
+# IP-CIDR6,2606:4700:3035::ac43:c60d/128,PROXY,no-resolve
+# IP-CIDR6,2606:4700:3037::6815:2e44/128,PROXY,no-resolve
+# IP-CIDR6,2606:4700:3037::6815:44c2/128,PROXY,no-resolve
+# IP-CIDR6,2606:4700:3037::ac43:880e/128,PROXY,no-resolve
+
+# ---- GitHub Pages 共享 IPv6（仅供诊断，默认不启用）----
+# IP-CIDR6,2606:50c0:8000::153/128,PROXY,no-resolve
+# IP-CIDR6,2606:50c0:8001::153/128,PROXY,no-resolve
+# IP-CIDR6,2606:50c0:8002::153/128,PROXY,no-resolve
+# IP-CIDR6,2606:50c0:8003::153/128,PROXY,no-resolve
+
+# OpenBot 桌面端更新可能访问 github.com / *.githubusercontent.com，
+# 这些为通用服务，交由现有 GitHub 分流处理，不在这里全局接管。
+# 若重新运行旧 gen-openbot-list.ps1，可能恢复共享 IP 活动规则；请复核生成结果。
