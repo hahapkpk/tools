@@ -7,8 +7,11 @@
 | 文件 | 用途 | 地址 |
 | --- | --- | --- |
 | `OpenBot.plugin` | 推荐。Loon 插件，安装时手动选策略组 | `https://raw.githubusercontent.com/hahapkpk/tools/main/openbot-loon/OpenBot.plugin` |
-| `OpenBot.list` | 规则集订阅，策略写死为 `PROXY` | `https://raw.githubusercontent.com/hahapkpk/tools/main/openbot-loon/OpenBot.list` |
-| `OpenBot-DIRECT.list` | 规则集订阅，OpenBot 流量走直连 | `https://raw.githubusercontent.com/hahapkpk/tools/main/openbot-loon/OpenBot-DIRECT.list` |
+| `OpenBot-All.list` | 域名 + IP 全量规则，策略写死为 `PROXY`，自行替换成你的策略组 | `https://raw.githubusercontent.com/hahapkpk/tools/main/openbot-loon/OpenBot-All.list` |
+| `OpenBot.list` | 仅域名规则，策略写死为 `PROXY` | `https://raw.githubusercontent.com/hahapkpk/tools/main/openbot-loon/OpenBot.list` |
+| `OpenBot-DIRECT.list` | 仅域名规则，OpenBot 流量走直连 | `https://raw.githubusercontent.com/hahapkpk/tools/main/openbot-loon/OpenBot-DIRECT.list` |
+
+`gen-openbot-list.ps1` 是生成脚本：`.\gen-openbot-list.ps1 -Policy "我的代理"`，会按当前 DNS 重新解析并写出 `OpenBot-All.list`。
 
 ## 安装（插件方式）
 
@@ -17,6 +20,8 @@
 3. 保存并启用，重开 OpenBot App 即可。
 
 规则集方式：Loon → 配置 → 规则 → `+` → 粘贴 `.list` 地址。注意 `.list` 里的 `PROXY` 必须是你配置中真实存在的策略组名，否则请改用插件。
+
+远程 `.list` 不能像插件那样在安装时选组，需要改策略名就二选一：把仓库里对应文件全局替换成你的组名后再订阅（或用 `gen-openbot-list.ps1 -Policy "你的组名"` 生成），或者订阅后在本机 Loon 里编辑该规则集。
 
 ## 服务域名与实测 IP（2026-11-29）
 
@@ -27,6 +32,9 @@
 | `analytics.openbot.run` | 匿名统计 `/api/track` | `104.21.46.68`、`172.67.136.14` |
 | `discord.openbot.run` | 社区入口跳转 | `104.21.46.68`、`172.67.136.14` |
 | `nearintents.openbot.run` | 额度 / 支付相关跳转 | `104.21.46.68`、`172.67.136.14` |
+| `updates.openbot.run` | 更新检查 | `104.21.46.68`、`172.67.136.14` |
+| `mail.openbot.run` | 邮件相关跳转 | `104.21.46.68`、`172.67.136.14` |
+| `signal.openbot.run`、`turn.openbot.run` | 手机 ↔ 电脑的 WebRTC 信令 / TURN 中继（443、3478、5349） | `95.216.243.233`（Hetzner 独立机） |
 | `openbot.site` / `*.openbot.site` | 静态站点托管（泛解析，任意子域同一入口） | `104.21.68.194`、`172.67.198.13` |
 | `status.openbot.run` | 服务状态页（GitHub Pages） | `185.199.108.153`、`185.199.109.153`、`185.199.110.153`、`185.199.111.153` |
 
@@ -34,7 +42,11 @@
 
 ## 为什么规则里不用 IP
 
-`104.21.x.x`、`172.67.x.x` 是 Cloudflare 全站共用地址，几十万个网站都在上面。写成 `IP-CIDR` 会把无关流量一起代理或直连，所以这里只用 `DOMAIN-SUFFIX`。域名规则也不会因为 CDN 换 IP 失效。
+`104.21.x.x`、`172.67.x.x` 是 Cloudflare 全站共用地址，几十万个网站都在上面。写成 `IP-CIDR` 会把无关流量一起代理或直连，所以默认规则优先用 `DOMAIN-SUFFIX`。域名规则也不会因为 CDN 换 IP 失效。
+
+`95.216.243.233` 是 OpenBot 自己的 TURN 服务器，按 IP 放行不会误伤，可以放心用。
+
+`OpenBot-All.list` 里两类都给了，域名规则在前、IP 规则在后，命中即停。
 
 确实需要兜底时，可在规则末尾自行追加（`no-resolve` 避免 DNS 泄漏）：
 
