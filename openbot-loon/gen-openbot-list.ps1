@@ -34,7 +34,10 @@ $hosts = @(
     "updates.openbot.run",
     "mail.openbot.run",
     "signal.openbot.run",
+    "signal1.openbot.run",
+    "signal2.openbot.run",
     "turn.openbot.run",
+    "turn2.openbot.run",
     "signal-sg.openbot.run",
     "turn-sg.openbot.run",
     "signal-us.openbot.run",
@@ -60,6 +63,9 @@ function Resolve-Doh {
 
 # 用户实测有效：始终保留固定 DIRECT 例外，即使 DNS 暂未返回。
 $directV4 = @("172.67.136.14", "104.21.46.68")
+# 补充赫尔辛基备用节点，固定直连；尚待设备实测。
+$backupDirectV4 = @("65.109.88.58")
+$fixedDirectV4 = @($directV4 + $backupDirectV4)
 
 $v4 = @()
 $v6 = @()
@@ -72,7 +78,7 @@ foreach ($h in $hosts) {
     if ($a6) { Write-Host ("{0,-28} v6: {1}" -f "", ($a6 -join ", ")) }
 }
 
-$v4 = $v4 | Where-Object { $_ -and $_ -notin $directV4 } | Select-Object -Unique | Sort-Object { [version]$_ }
+$v4 = $v4 | Where-Object { $_ -and $_ -notin $fixedDirectV4 } | Select-Object -Unique | Sort-Object { [version]$_ }
 $v6 = $v6 | Where-Object { $_ } | Select-Object -Unique | Sort-Object
 
 $now  = Get-Date -Format "yyyy-MM-dd HH:mm"
@@ -85,9 +91,13 @@ $lines.Add("")
 $lines.Add("# ---- 域名 ----")
 $lines.Add("DOMAIN-SUFFIX,openbot.run,$Policy")
 $lines.Add("DOMAIN-SUFFIX,openbot.site,$Policy")
+$lines.Add("# signal1.openbot.run / signal2.openbot.run / turn2.openbot.run 已由后缀规则覆盖")
 $lines.Add("")
 $lines.Add("# ---- 用户实测固定直连例外（共享 IP，精确 /32）----")
 foreach ($ip in $directV4) { $lines.Add("IP-CIDR,$ip/32,DIRECT,no-resolve") }
+$lines.Add("")
+$lines.Add("# ---- 补充赫尔辛基备用节点（固定直连）----")
+foreach ($ip in $backupDirectV4) { $lines.Add("IP-CIDR,$ip/32,DIRECT,no-resolve") }
 $lines.Add("")
 $lines.Add("# ---- IPv4 ----")
 foreach ($ip in $v4) {
