@@ -1,12 +1,12 @@
 # OpenBot 分流规则（域名 + IP）
-# 更新：2026-11-29；保留原策略 PROXY（建议在 Loon 订阅中选择 DIRECT 测试）
+# 更新：2026-11-30；保留原策略 PROXY（实测两个 IP 固定 DIRECT）（建议在 Loon 订阅中选择 DIRECT 测试）
 # 依据：OpenBot 官方网络排查文档、原 DNS 解析结果、2026-11-29 WebRTC 抓包
 # https://github.com/nightly-labs/openbot/blob/main/docs/TROUBLESHOOTING.md
 # 域名后缀覆盖全部子域（含 api、analytics、signal、turn 及区域节点）。
 # DIRECT 仍经过 Loon TUN；如长连接异常，还需在主配置排除 Fake IP，并按需 bypass-tun。
 # 仅对 OpenBot 使用真实 IP：real-ip 追加 openbot.run,*.openbot.run,openbot.site,*.openbot.site
 # 规则订阅无法自行修改 [General] 或 [MitM]。
-# 本文件保留原解析结果；共享 CDN IP 默认注释，避免误分流其他站点。
+# 本文件保留原解析结果；共享 CDN IP 默认注释，实测直连例外除外。
 
 # ---- OpenBot 域名 ----
 DOMAIN-SUFFIX,openbot.run,PROXY
@@ -17,6 +17,10 @@ DOMAIN-SUFFIX,openbot.site,PROXY
 # signal-us.openbot.run / turn-us.openbot.run
 # signal-au.openbot.run / turn-au.openbot.run
 # status.openbot.run / updates.openbot.run
+
+# ---- 用户实测直连例外（Cloudflare 共享地址，精确 /32）----
+IP-CIDR,172.67.136.14/32,DIRECT,no-resolve
+IP-CIDR,104.21.46.68/32,DIRECT,no-resolve
 
 # ---- WebRTC TURN 中继（抓包确认，可能动态变更）----
 IP-CIDR,172.255.212.149/32,PROXY,no-resolve
@@ -29,9 +33,7 @@ IP-CIDR,23.106.243.56/32,PROXY,no-resolve
 IP-CIDR,95.216.243.233/32,PROXY,no-resolve
 
 # ---- Cloudflare 共享 IPv4（仅供诊断，默认不启用）----
-# IP-CIDR,104.21.46.68/32,PROXY,no-resolve
 # IP-CIDR,104.21.68.194/32,PROXY,no-resolve
-# IP-CIDR,172.67.136.14/32,PROXY,no-resolve
 # IP-CIDR,172.67.198.13/32,PROXY,no-resolve
 
 # ---- GitHub Pages 共享 IPv4（仅供诊断，默认不启用）----
@@ -54,4 +56,4 @@ IP-CIDR,95.216.243.233/32,PROXY,no-resolve
 
 # OpenBot 桌面端更新可能访问 github.com / *.githubusercontent.com，
 # 这些为通用服务，交由现有 GitHub 分流处理，不在这里全局接管。
-# 若重新运行旧 gen-openbot-list.ps1，可能恢复共享 IP 活动规则；请复核生成结果。
+# gen-openbot-list.ps1 已固定保留这两个 DIRECT 例外；其他生成结果仍需复核。
