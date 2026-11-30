@@ -58,6 +58,9 @@ function Resolve-Doh {
     }
 }
 
+# 用户实测有效：始终保留固定 DIRECT 例外，即使 DNS 暂未返回。
+$directV4 = @("172.67.136.14", "104.21.46.68")
+
 $v4 = @()
 $v6 = @()
 foreach ($h in $hosts) {
@@ -69,7 +72,7 @@ foreach ($h in $hosts) {
     if ($a6) { Write-Host ("{0,-28} v6: {1}" -f "", ($a6 -join ", ")) }
 }
 
-$v4 = $v4 | Where-Object { $_ } | Select-Object -Unique | Sort-Object { [version]$_ }
+$v4 = $v4 | Where-Object { $_ -and $_ -notin $directV4 } | Select-Object -Unique | Sort-Object { [version]$_ }
 $v6 = $v6 | Where-Object { $_ } | Select-Object -Unique | Sort-Object
 
 $now  = Get-Date -Format "yyyy-MM-dd HH:mm"
@@ -83,11 +86,23 @@ $lines.Add("# ---- 域名 ----")
 $lines.Add("DOMAIN-SUFFIX,openbot.run,$Policy")
 $lines.Add("DOMAIN-SUFFIX,openbot.site,$Policy")
 $lines.Add("")
+$lines.Add("# ---- 用户实测固定直连例外（共享 IP，精确 /32）----")
+foreach ($ip in $directV4) { $lines.Add("IP-CIDR,$ip/32,DIRECT,no-resolve") }
+$lines.Add("")
 $lines.Add("# ---- IPv4 ----")
-foreach ($ip in $v4) { $lines.Add("IP-CIDR,$ip/32,$Policy,no-resolve") }
+foreach ($ip in $v4) {
+    # 已知共享 CDN 地址仅记录为候选；不自动改变其他站点分流。
+    if ($ip -match '^(104\.21\.|172\.67\.|185\.199\.(108|109|110|111)\.)') {
+        $lines.Add("# IP-CIDR,$ip/32,$Policy,no-resolve")
+    } else { $lines.Add("IP-CIDR,$ip/32,$Policy,no-resolve") }
+}
 $lines.Add("")
 $lines.Add("# ---- IPv6 ----")
-foreach ($ip in $v6) { $lines.Add("IP-CIDR6,$ip/128,$Policy,no-resolve") }
+foreach ($ip in $v6) {
+    if ($ip -match '^(2606:4700:|2606:50c0:)') {
+        $lines.Add("# IP-CIDR6,$ip/128,$Policy,no-resolve")
+    } else { $lines.Add("IP-CIDR6,$ip/128,$Policy,no-resolve") }
+}
 
 $path = Join-Path $PSScriptRoot $OutFile
 $utf8 = New-Object System.Text.UTF8Encoding($false)
