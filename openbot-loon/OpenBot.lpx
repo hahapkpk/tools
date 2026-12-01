@@ -14,8 +14,8 @@
 
 [General]
 real-ip = openbot.run,*.openbot.run,openbot.site,*.openbot.site
-bypass-tun = openbot.run,*.openbot.run,openbot.site,*.openbot.site,172.255.212.149/32,111.46.161.133/32
-skip-proxy = openbot.run,*.openbot.run,openbot.site,*.openbot.site,172.255.212.149/32,111.46.161.133/32
+bypass-tun = openbot.run,*.openbot.run,openbot.site,*.openbot.site,172.255.212.149/32,111.46.161.132/32,111.46.161.133/32,111.46.161.134/32,111.46.161.135/32
+skip-proxy = openbot.run,*.openbot.run,openbot.site,*.openbot.site,172.255.212.149/32,111.46.161.132/32,111.46.161.133/32,111.46.161.134/32,111.46.161.135/32
 
 [Rule]
 # signal1.openbot.run、signal2.openbot.run、turn2.openbot.run 已由后缀覆盖
@@ -29,8 +29,11 @@ IP-CIDR,23.106.243.56/32,DIRECT,no-resolve
 IP-CIDR,95.216.243.233/32,DIRECT,no-resolve
 # 补充赫尔辛基备用节点（尚待设备实测）
 IP-CIDR,65.109.88.58/32,DIRECT,no-resolve
-# 用户指定的 WebRTC 对端地址（可能变化）
+# 用户指定的 WebRTC 对端动态地址池（仅覆盖四个已知 IP）
+IP-CIDR,111.46.161.132/32,DIRECT,no-resolve
 IP-CIDR,111.46.161.133/32,DIRECT,no-resolve
+IP-CIDR,111.46.161.134/32,DIRECT,no-resolve
+IP-CIDR,111.46.161.135/32,DIRECT,no-resolve
 
 [MitM]
 hostname = -openbot.run,-*.openbot.run,-openbot.site,-*.openbot.site
