@@ -3,7 +3,7 @@
 #!author = hahapkpk
 #!homepage = https://github.com/hahapkpk/tools/tree/main/openbot-loon
 #!system = iOS,iPadOS
-#!date = 2026-11-30
+#!date = 2026-12-01
 #!tag = 网络优化,OpenBot
 #!type = normal
 
@@ -14,8 +14,8 @@
 
 [General]
 real-ip = openbot.run,*.openbot.run,openbot.site,*.openbot.site
-bypass-tun = openbot.run,*.openbot.run,openbot.site,*.openbot.site,172.255.212.149/32
-skip-proxy = openbot.run,*.openbot.run,openbot.site,*.openbot.site,172.255.212.149/32
+bypass-tun = openbot.run,*.openbot.run,openbot.site,*.openbot.site,172.255.212.149/32,111.46.161.133/32
+skip-proxy = openbot.run,*.openbot.run,openbot.site,*.openbot.site,172.255.212.149/32,111.46.161.133/32
 
 [Rule]
 # signal1.openbot.run、signal2.openbot.run、turn2.openbot.run 已由后缀覆盖
@@ -29,6 +29,8 @@ IP-CIDR,23.106.243.56/32,DIRECT,no-resolve
 IP-CIDR,95.216.243.233/32,DIRECT,no-resolve
 # 补充赫尔辛基备用节点（尚待设备实测）
 IP-CIDR,65.109.88.58/32,DIRECT,no-resolve
+# 用户指定的 WebRTC 对端地址（可能变化）
+IP-CIDR,111.46.161.133/32,DIRECT,no-resolve
 
 [MitM]
 hostname = -openbot.run,-*.openbot.run,-openbot.site,-*.openbot.site
