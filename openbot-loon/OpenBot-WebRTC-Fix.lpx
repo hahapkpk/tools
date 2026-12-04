@@ -1,0 +1,63 @@
+#!name = OpenBot 网络兼容（WebRTC 断流修复）
+#!desc = 修复 Loon 开启时 OpenBot WebRTC 重连异常：真实 IP、直连、TUN/HTTP Proxy 绕过及 MITM 排除，新增内网/Tailscale 旁路。STUN 与 UDP fallback 插件无法下发，需在主配置手动设，见文件内注释。启用前停用原 OpenBot PROXY 分流订阅。
+#!author = hahapkpk
+#!homepage = https://github.com/hahapkpk/tools/tree/main/openbot-loon
+#!icon = https://openbot.run/icon-512x512.png
+#!system = iOS,iPadOS
+#!date = 2026-12-04
+#!tag = 网络优化,OpenBot
+#!type = normal
+
+# 官方建议：https://github.com/nightly-labs/openbot/blob/main/docs/TROUBLESHOOTING.md
+# 根因见 nightly-labs/openbot#10433：TURN 只依赖 turn.openbot.run 一个 DNS 名，
+# Fake-IP 返回 198.18.x.x 时解析失败（-105），拿不到 srflx/relay 候选；
+# 且 OpenBot 没有 443 端口 TURN，也不会自动切 relay-only，只能让直连和 TURN 都通。
+# 本插件只解决 Loon 侧；以下两项 Loon 官方插件 [General] 白名单不含，插件写了也不生效，
+# 必须在主配置 [General] 里手动加（见 Loon 设置步骤）：
+# disable-stun = false
+# udp-fallback-mode = DIRECT
+# TURN 中继 IP 来自本次抓包，可能随服务器调度改变。
+# 两个 Cloudflare 共享 IP 经用户实测，必须保留精确 /32 直连；不扩大到共享网段。
+
+[General]
+
+real-ip = openbot.run,*.openbot.run,openbot.site,*.openbot.site
+
+bypass-tun = openbot.run,*.openbot.run,openbot.site,*.openbot.site,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,100.64.0.0/10,172.255.212.149/32,111.46.161.132/32,111.46.161.133/32,111.46.161.134/32,111.46.161.135/32
+
+skip-proxy = openbot.run,*.openbot.run,openbot.site,*.openbot.site,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,100.64.0.0/10,172.255.212.149/32,111.46.161.132/32,111.46.161.133/32,111.46.161.134/32,111.46.161.135/32
+
+[Rule]
+
+# 主域 + 全部子域：api / signal / turn / signal-sg / turn-sg 等已由后缀覆盖，
+# 其中 turn.openbot.run 是 STUN/TURN 唯一域名，解析失败是断流主因之一。
+DOMAIN-SUFFIX,openbot.run,DIRECT
+
+# 托管站点，泛解析（任意子域都指向同一 Cloudflare 入口）
+DOMAIN-SUFFIX,openbot.site,DIRECT
+
+# 内网主机 / Tailscale 主机直连（主机在局域网或 100.64.0.0/10 时用）
+IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
+IP-CIDR,100.64.0.0/10,DIRECT,no-resolve
+
+IP-CIDR,172.67.136.14/32,DIRECT,no-resolve
+IP-CIDR,104.21.46.68/32,DIRECT,no-resolve
+IP-CIDR,172.255.212.149/32,DIRECT,no-resolve
+IP-CIDR,23.106.44.143/32,DIRECT,no-resolve
+IP-CIDR,23.106.243.56/32,DIRECT,no-resolve
+IP-CIDR,95.216.243.233/32,DIRECT,no-resolve
+
+# 补充赫尔辛基备用节点（尚待设备实测）
+IP-CIDR,65.109.88.58/32,DIRECT,no-resolve
+
+# 用户指定的 WebRTC 对端动态地址池（仅覆盖四个已知 IP）
+IP-CIDR,111.46.161.132/32,DIRECT,no-resolve
+IP-CIDR,111.46.161.133/32,DIRECT,no-resolve
+IP-CIDR,111.46.161.134/32,DIRECT,no-resolve
+IP-CIDR,111.46.161.135/32,DIRECT,no-resolve
+
+[MitM]
+
+hostname = -openbot.run,-*.openbot.run,-openbot.site,-*.openbot.site
