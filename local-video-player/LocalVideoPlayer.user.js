@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         教父播放页 · 本地播放器
 // @namespace    flywind.local
-// @version      1.0.0
+// @version      1.1.0
 // @description  识别网页已加载的 MP4/HLS，手动点击交给 PotPlayer 或 SenPlayer。
 // @match        https://www.xn--wcv59z.com/py/*
 // @match        https://xn--wcv59z.com/py/*
@@ -14,7 +14,10 @@
   'use strict';
   const ID = 'flywind-local-player-v1';
   const MEDIA = /\.(?:mp4|m3u8|webm|m4v)$/i;
-  const os = /Windows/i.test(navigator.userAgent) ? 'win' : /Macintosh/i.test(navigator.userAgent) ? 'mac' : '';
+  const ua = navigator.userAgent;
+  const ios = /iPhone|iPad|iPod/i.test(ua) ||
+    (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
+  const os = ios ? 'ios' : /Windows/i.test(ua) ? 'win' : /Macintosh/i.test(ua) ? 'mac' : '';
   if (!os || window !== window.top || document.getElementById(ID) || !document.body) return;
   // 站内无刷新换集后，不把旧集的网络地址当成当前集。
   const initialPath = location.pathname + location.search;
@@ -60,6 +63,7 @@
   }
 
   function launch(url) {
+    // 直接在用户点击回调中跳转，不等待网络或定时器，保留 Safari 的用户手势。
     // 已由 URL 规范化；不拼接命令、标题、引用头、Cookie 或其它参数。
     const safe = url.href.replace(/"/g, '%22');
     location.href = os === 'win'
@@ -71,9 +75,14 @@
   const host = document.createElement('div');
   host.id = ID;
   host.style.cssText = 'all:initial;position:fixed;right:18px;bottom:76px;z-index:2147483647';
+  if (ios) {
+    host.style.bottom = 'calc(64px + env(safe-area-inset-bottom, 0px))';
+    host.style.right = 'calc(12px + env(safe-area-inset-right, 0px))';
+  }
   const ui = host.attachShadow({ mode: 'closed' });
   const style = document.createElement('style');
   style.textContent = 'button,input{font:inherit}button{cursor:pointer;padding:7px 10px;color:#102029;background:#e7f2ff;border:1px solid #bacce0;border-radius:8px}button:focus-visible,input:focus-visible{outline:2px solid #2487ff}section{margin-bottom:8px;padding:12px;max-width:min(330px,85vw);border-radius:10px;background:#fff;color:#182534;box-shadow:0 3px 16px #0004}section[hidden]{display:none}ul{padding-left:0;list-style:none;max-height:35vh;overflow:auto}li button{margin-bottom:4px;text-align:left;overflow-wrap:anywhere}input{width:95%;padding:5px;margin:5px 0}p{margin:0 0 8px}:host{font:14px/1.5 system-ui,sans-serif}';
+  if (ios) style.textContent += 'button{min-height:44px}input{font-size:16px}';
   const box = document.createElement('section');
   box.hidden = true;
   box.setAttribute('aria-label', '选择视频地址');
