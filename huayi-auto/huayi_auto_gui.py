@@ -23,10 +23,13 @@ import json
 import time
 import random
 import queue
+import base64
 import threading
 import traceback
 import datetime
 import webbrowser
+import ctypes
+from ctypes import wintypes
 
 import tkinter as tk
 from tkinter import ttk, messagebox
@@ -35,6 +38,7 @@ APP_NAME = '华医自动学习'
 BASE = 'https://xxzpx.91huayi.com'
 HOME = BASE + '/exercise/ExerciseHome/index'
 PLAY = BASE + '/exercise/ExerciseCourse/BJYCoursePlay?courseware_id='
+LOGIN_PAGE = BASE + '/exercise/ExerciseHome/index'
 
 # 同一个 chrome profile 只能被一个实例占用：登录 / 刷新 / 刷课 必须排队
 BROWSER_LOCK = threading.Lock()
@@ -44,6 +48,7 @@ PROFILE_DIR = os.path.join(DATA_DIR, 'chrome-profile')
 CFG_PATH = os.path.join(DATA_DIR, 'config.json')
 DAILY_PATH = os.path.join(DATA_DIR, 'daily.json')
 COOKIE_PATH = os.path.join(DATA_DIR, 'cookies.json')
+CRED_PATH = os.path.join(DATA_DIR, 'account.json')
 LOG_PATH = os.path.join(DATA_DIR, 'run.log')
 
 DEFAULTS = {
@@ -228,6 +233,144 @@ def restore_cookies(driver):
         except Exception:
             pass
     return n
+
+
+# ────────────────────────────── 账号密码（DPAPI 加密保存） ──────────────────────────────
+class _DATA_BLOB(ctypes.Structure):
+    _fields_ = [('cbData', wintypes.DWORD), ('pbData', ctypes.POINTER(ctypes.c_char))]
+
+
+def _blob_of(data):
+    buf = ctypes.create_string_buffer(data, len(data))
+    return _DATA_BLOB(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char))), buf
+
+
+def dpapi_encrypt(text):
+    """Windows DPAPI：只有当前用户能解开，拷到别的机器/账户没用"""
+    if not text:
+        return ''
+    try:
+        blob_in, _buf = _blob_of(text.encode('utf-8'))
+        blob_out = _DATA_BLOB()
+        ok = ctypes.windll.crypt32.CryptProtectData(
+            ctypes.byref(blob_in), 'huayi-auto', None, None, None, 0, ctypes.byref(blob_out))
+        if not ok:
+            return ''
+        try:
+            raw = ctypes.string_at(blob_out.pbData, blob_out.cbData)
+        finally:
+            ctypes.windll.kernel32.LocalFree(blob_out.pbData)
+        return base64.b64encode(raw).decode()
+    except Exception:
+        return ''
+
+
+def dpapi_decrypt(b64):
+    if not b64:
+        return ''
+    try:
+        raw = base64.b64decode(b64)
+        blob_in, _buf = _blob_of(raw)
+        blob_out = _DATA_BLOB()
+        ok = ctypes.windll.crypt32.CryptUnprotectData(
+            ctypes.byref(blob_in), None, None, None, None, 0, ctypes.byref(blob_out))
+        if not ok:
+            return ''
+        try:
+            data = ctypes.string_at(blob_out.pbData, blob_out.cbData)
+        finally:
+            ctypes.windll.kernel32.LocalFree(blob_out.pbData)
+        return data.decode('utf-8')
+    except Exception:
+        return ''
+
+
+def load_account():
+    a = load_json(CRED_PATH, {})
+    if not isinstance(a, dict):
+        return {'user': '', 'pwd': '', 'remember': True}
+    return {
+        'user': a.get('user') or '',
+        'pwd': dpapi_decrypt(a.get('pwd_enc') or ''),
+        'remember': bool(a.get('remember', True)),
+    }
+
+
+def save_account(user, pwd, remember):
+    if not remember:
+        save_json(CRED_PATH, {'user': user, 'pwd_enc': '', 'remember': False})
+        return
+    save_json(CRED_PATH, {'user': user, 'pwd_enc': dpapi_encrypt(pwd), 'remember': True})
+
+
+# ────────────────────────────── 密码登录 ──────────────────────────────
+JS_IMG = """
+const cb = arguments[arguments.length - 1];
+fetch('/code/ImageSecond?t=' + Math.random(), { credentials: 'include' })
+  .then(r => r.blob())
+  .then(b => { const fr = new FileReader(); fr.onload = () => cb(fr.result); fr.readAsDataURL(b); })
+  .catch(e => cb('__ERR__' + e.message));
+"""
+
+JS_LOGIN = """
+const acc = arguments[0], pwd = arguments[1], code = arguments[2];
+const cb = arguments[arguments.length - 1];
+fetch('/exercise/ExerciseLogin/UserNameLogin', {
+  method: 'POST',
+  credentials: 'include',
+  headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+             'X-Requested-With': 'XMLHttpRequest',
+             'Accept': 'application/json, text/javascript, */*; q=0.01' },
+  body: 'user_name=' + encodeURIComponent(acc) +
+        '&password=' + encodeURIComponent(pwd) +
+        '&userCode=' + encodeURIComponent(code) +
+        '&source=8&classify_id='
+}).then(r => r.text()).then(t => cb(t)).catch(e => cb('__ERR__' + e.message));
+"""
+
+
+def open_login_page(driver, clear=False):
+    """打开登录页（未登录时会自动落到 SSO 登录页）；clear=True 先清掉旧会话，保证换账号干净"""
+    if clear:
+        try:
+            driver.get(BASE + '/areas/exercise/images/bx.png')
+            time.sleep(0.3)
+            driver.delete_all_cookies()
+        except Exception:
+            pass
+    driver.get(HOME)
+    time.sleep(1.2)
+
+
+def fetch_captcha(driver, png_path):
+    """取一张图形验证码，存成 png，返回是否成功"""
+    data_url = driver.execute_async_script(JS_IMG) or ''
+    if not data_url.startswith('data:image'):
+        return False
+    try:
+        b64 = data_url.split(',', 1)[1]
+        with open(png_path, 'wb') as f:
+            f.write(base64.b64decode(b64))
+        return True
+    except Exception:
+        return False
+
+
+def submit_password_login(driver, user, pwd, code):
+    raw = driver.execute_async_script(JS_LOGIN, user, pwd, code) or ''
+    try:
+        return json.loads(raw)
+    except Exception:
+        return {'state': 0, 'msg': '登录接口返回异常：%s' % (raw or '')[:120]}
+
+
+def page_user_name(driver):
+    try:
+        return driver.execute_script(
+            "var e=document.querySelector('.user_name ss')||document.querySelector('.user_name span');"
+            "return e? (e.innerText||e.textContent||'').trim() : '';") or ''
+    except Exception:
+        return ''
 
 
 # ────────────────────────────── 引擎 ──────────────────────────────
@@ -725,10 +868,16 @@ class App:
         self.plans = []
         self.done = 0
         self.total = 0
+        self.acct = load_account()
+        self.login_driver = None
+        self._login_lock_held = False
+        self._captcha_img = None
+        self.user_name = ''
+        self.logged_in = False
 
-        root.title('%s v1.0' % APP_NAME)
-        root.geometry('760x640')
-        root.minsize(700, 560)
+        root.title('%s v1.1' % APP_NAME)
+        root.geometry('790x900')
+        root.minsize(740, 720)
         self._style()
         self._build()
         self._tick()
@@ -755,40 +904,95 @@ class App:
         s.configure('TCheckbutton', background='#ffffff', foreground='#20242c')
         s.configure('Card.TCheckbutton', background='#ffffff', foreground='#20242c')
 
+    def _card(self, title=None, expand=False, pady=(0, 8)):
+        f = tk.Frame(self.root, bg='#ffffff', highlightbackground='#e2e6ee', highlightthickness=1)
+        f.pack(fill='both' if expand else 'x', padx=12, pady=pady, expand=expand)
+        if title:
+            tk.Label(f, text=title, bg='#ffffff', fg='#6b7484',
+                     font=('Microsoft YaHei UI', 9, 'bold')).pack(anchor='w', padx=14, pady=(8, 0))
+        body = tk.Frame(f, bg='#ffffff')
+        body.pack(fill='both' if expand else 'x', padx=14, pady=(6, 12), expand=expand)
+        return f, body
+
     def _build(self):
         root = self.root
         root.configure(bg='#f4f5f7')
 
-        # 顶部
-        top = ttk.Frame(root, style='Card.TFrame', padding=(16, 12))
-        top.pack(fill='x', padx=12, pady=(12, 6))
-        ttk.Label(top, text='华医网培训 · 自动学习', style='Title.TLabel').pack(anchor='w')
-        self.lbl_pkg = ttk.Label(top, text='培训包：未读取（点「刷新」）', style='Muted.TLabel')
+        # ── 顶部 ──
+        _f, top = self._card(pady=(12, 8))
+        tk.Label(top, text='华医网培训 · 自动学习', bg='#ffffff', fg='#111318',
+                 font=('Microsoft YaHei UI', 12, 'bold')).pack(anchor='w')
+        self.lbl_pkg = ttk.Label(top, text='培训包：未读取（点「刷新列表」）', style='Card.TLabel',
+                                 foreground='#6b7484')
         self.lbl_pkg.pack(anchor='w', pady=(4, 0))
 
-        row = ttk.Frame(top, style='Card.TFrame')
-        row.pack(fill='x', pady=(10, 0))
+        row = tk.Frame(top, bg='#ffffff')
+        row.pack(fill='x', pady=(8, 0))
         ttk.Label(row, text='学习计划', style='Card.TLabel').pack(side='left')
         self.var_plan = tk.StringVar()
         self.cb_plan = ttk.Combobox(row, textvariable=self.var_plan, state='readonly', width=30)
         self.cb_plan.pack(side='left', padx=(8, 12))
         self.cb_plan.bind('<<ComboboxSelected>>', self._on_plan)
-        self.lbl_prog = ttk.Label(row, text='已完成 0/0', style='Muted.TLabel')
+        self.lbl_prog = ttk.Label(row, text='已完成 0/0', style='Card.TLabel', foreground='#6b7484')
         self.lbl_prog.pack(side='left')
 
         self.pb = ttk.Progressbar(top, mode='determinate', maximum=100)
         self.pb.pack(fill='x', pady=(8, 2))
-        self.lbl_cur = ttk.Label(top, text='就绪', style='Muted.TLabel')
+        self.lbl_cur = ttk.Label(top, text='就绪', style='Card.TLabel', foreground='#6b7484')
         self.lbl_cur.pack(anchor='w')
 
-        # 参数
-        box = ttk.LabelFrame(root, text=' 参数 ', padding=(14, 10))
-        box.pack(fill='x', padx=12, pady=6)
+        # ── 账号 ──
+        _f, acct = self._card('账号')
+
+        r1 = tk.Frame(acct, bg='#ffffff')
+        r1.pack(fill='x')
+        ttk.Label(r1, text='账号', style='Card.TLabel').pack(side='left')
+        self.var_user = tk.StringVar(value=self.acct.get('user', ''))
+        ttk.Entry(r1, textvariable=self.var_user, width=24).pack(side='left', padx=(6, 14))
+        ttk.Label(r1, text='密码', style='Card.TLabel').pack(side='left')
+        self.var_pwd = tk.StringVar(value=self.acct.get('pwd', ''))
+        self.ent_pwd = ttk.Entry(r1, textvariable=self.var_pwd, width=20, show='●')
+        self.ent_pwd.pack(side='left', padx=(6, 6))
+        self.var_showpwd = tk.BooleanVar(value=False)
+        ttk.Checkbutton(r1, text='显示', variable=self.var_showpwd,
+                        command=self._toggle_pwd).pack(side='left')
+        self.lbl_acct = tk.Label(r1, text='● 未登录', bg='#ffffff', fg='#b26b00',
+                                 font=('Microsoft YaHei UI', 9, 'bold'))
+        self.lbl_acct.pack(side='right')
+
+        r2 = tk.Frame(acct, bg='#ffffff')
+        r2.pack(fill='x', pady=(8, 0))
+        ttk.Label(r2, text='验证码', style='Card.TLabel').pack(side='left', pady=(38, 0))
+        self.var_code = tk.StringVar()
+        ttk.Entry(r2, textvariable=self.var_code, width=8).pack(side='left', padx=(6, 10), pady=(38, 0))
+        self.lbl_captcha = tk.Label(r2, text='点「换一张」获取', bg='#ffffff', fg='#8b94a7',
+                                    relief='solid', bd=1, width=12, height=3, cursor='hand2')
+        self.lbl_captcha.pack(side='left', padx=(0, 8))
+        self.lbl_captcha.bind('<Button-1>', lambda e: self._acct_captcha())
+        self.btn_captcha = ttk.Button(r2, text='换一张', width=8, command=self._acct_captcha)
+        self.btn_captcha.pack(side='left', pady=(38, 0))
+        self.var_remember = tk.BooleanVar(value=bool(self.acct.get('remember', True)))
+        ttk.Checkbutton(r2, text='记住账号密码', variable=self.var_remember).pack(side='left', padx=(14, 0), pady=(38, 0))
+
+        r3 = tk.Frame(acct, bg='#ffffff')
+        r3.pack(fill='x', pady=(8, 0))
+        self.btn_acct_login = ttk.Button(r3, text='登录', width=10, command=self._acct_login)
+        self.btn_acct_login.pack(side='left')
+        self.btn_acct_switch = ttk.Button(r3, text='换账号 / 退出', command=self._acct_switch)
+        self.btn_acct_switch.pack(side='left', padx=8)
+        self.btn_acct_qr = ttk.Button(r3, text='扫码登录', command=self._acct_browser)
+        self.btn_acct_qr.pack(side='left')
+        self.lbl_acct_hint = ttk.Label(r3, text='密码用 Windows DPAPI 加密，只在本机可解',
+                                       style='Card.TLabel', foreground='#8b94a7')
+        self.lbl_acct_hint.pack(side='left', padx=12)
+
+        # ── 参数 ──
+        _f, box = self._card('参数')
 
         def num(parent, label, var, width=6, r=0, c=0):
-            ttk.Label(parent, text=label).grid(row=r, column=c, sticky='e', padx=(0, 4), pady=4)
+            ttk.Label(parent, text=label, style='Card.TLabel').grid(row=r, column=c, sticky='e', padx=(0, 4), pady=4)
             e = ttk.Spinbox(parent, from_=0, to=9999, textvariable=var, width=width)
-            e.grid(row=r, column=c + 1, sticky='w', padx=(0, 14), pady=4)
+            e.grid(row=r, column=c + 1, sticky='w', padx=(0, 16), pady=4)
             return e
 
         self.var_speed = tk.StringVar(value=str(self.cfg['speed']))
@@ -798,22 +1002,22 @@ class App:
         self.var_bmin = tk.IntVar(value=int(self.cfg['break_min']))
         self.var_bmax = tk.IntVar(value=int(self.cfg['break_max']))
 
-        ttk.Label(box, text='倍速').grid(row=0, column=0, sticky='e', padx=(0, 4))
+        ttk.Label(box, text='倍速', style='Card.TLabel').grid(row=0, column=0, sticky='e', padx=(0, 4))
         cb = ttk.Combobox(box, textvariable=self.var_speed, state='readonly', width=5,
                           values=['1', '1.5', '2', '3', '5'])
-        cb.grid(row=0, column=1, sticky='w', padx=(0, 14))
+        cb.grid(row=0, column=1, sticky='w', padx=(0, 16))
         num(box, '每日上限(视频分钟)', self.var_daily, 6, 0, 2)
         num(box, '单轮课件数', self.var_maxrun, 5, 0, 4)
 
         num(box, '上报间隔(秒)', self.var_tick, 5, 1, 0)
-        ttk.Label(box, text='课件间隔(秒)').grid(row=1, column=2, sticky='e', padx=(0, 4))
-        fr = ttk.Frame(box)
+        ttk.Label(box, text='课件间隔(秒)', style='Card.TLabel').grid(row=1, column=2, sticky='e', padx=(0, 4))
+        fr = tk.Frame(box, bg='#ffffff')
         fr.grid(row=1, column=3, sticky='w')
         ttk.Spinbox(fr, from_=5, to=600, textvariable=self.var_bmin, width=5).pack(side='left')
-        ttk.Label(fr, text=' ~ ').pack(side='left')
+        ttk.Label(fr, text=' ~ ', style='Card.TLabel').pack(side='left')
         ttk.Spinbox(fr, from_=5, to=900, textvariable=self.var_bmax, width=5).pack(side='left')
 
-        chk = ttk.Frame(box)
+        chk = tk.Frame(box, bg='#ffffff')
         chk.grid(row=2, column=0, columnspan=6, sticky='w', pady=(8, 0))
         self.var_eval = tk.BooleanVar(value=bool(self.cfg['auto_eval']))
         self.var_hw = tk.BooleanVar(value=bool(self.cfg['auto_homework']))
@@ -822,7 +1026,7 @@ class App:
         ttk.Checkbutton(chk, text='自动答题', variable=self.var_hw).pack(side='left', padx=(0, 14))
         ttk.Checkbutton(chk, text='自动签到', variable=self.var_sign).pack(side='left')
 
-        chk2 = ttk.Frame(box)
+        chk2 = tk.Frame(box, bg='#ffffff')
         chk2.grid(row=3, column=0, columnspan=6, sticky='w', pady=(6, 0))
         self.var_skip = tk.BooleanVar(value=bool(self.cfg['skip_face']))
         ttk.Checkbutton(chk2, text='不扫码：遇到人脸识别直接跳过，换下一个能学的',
@@ -831,13 +1035,11 @@ class App:
         ttk.Checkbutton(chk2, text='无头模式（后台运行，不弹浏览器）',
                         variable=self.var_headless).pack(side='left', padx=(16, 0))
 
-        # 按钮
-        bar = ttk.Frame(root, style='Card.TFrame', padding=(14, 10))
-        bar.pack(fill='x', padx=12, pady=6)
-        self.btn_login = ttk.Button(bar, text='登录 / 切换账号', command=self._login)
-        self.btn_login.pack(side='left')
+        # ── 操作栏 ──
+        _f, bar = self._card(pady=(0, 8))
+        bar.pack_configure(pady=(2, 12))
         self.btn_refresh = ttk.Button(bar, text='刷新列表', command=self._refresh)
-        self.btn_refresh.pack(side='left', padx=8)
+        self.btn_refresh.pack(side='left')
         self.btn_start = tk.Button(bar, text='开始学习', command=self._start,
                                    bg='#2f7cff', fg='#ffffff', activebackground='#1f6bee',
                                    activeforeground='#ffffff', relief='flat', bd=0,
@@ -849,12 +1051,11 @@ class App:
         self.btn_stop = ttk.Button(bar, text='停止', command=self._stop, state='disabled')
         self.btn_stop.pack(side='left')
 
-        # 日志
-        logbox = ttk.LabelFrame(root, text=' 日志 ', padding=(10, 8))
-        logbox.pack(fill='both', expand=True, padx=12, pady=(6, 12))
-        self.txt = tk.Text(logbox, height=14, bg='#0f1218', fg='#c8d0dc', insertbackground='#c8d0dc',
+        # ── 日志 ──
+        _f, logbody = self._card('日志', expand=True, pady=(0, 6))
+        self.txt = tk.Text(logbody, height=6, bg='#0f1218', fg='#c8d0dc', insertbackground='#c8d0dc',
                            font=('Consolas', 9), relief='flat', wrap='word', state='disabled')
-        sb = ttk.Scrollbar(logbox, command=self.txt.yview)
+        sb = ttk.Scrollbar(logbody, command=self.txt.yview)
         self.txt.configure(yscrollcommand=sb.set)
         sb.pack(side='right', fill='y')
         self.txt.pack(fill='both', expand=True)
@@ -866,9 +1067,11 @@ class App:
         self.status = ttk.Label(root, text='就绪', style='Muted.TLabel', anchor='w')
         self.status.pack(fill='x', padx=14, pady=(0, 8))
 
-        self._log('助手已启动。先点「登录」，再点「刷新列表」，然后「开始学习」。', 'dim')
+        self._log('助手已启动：填账号密码 → 点「换一张」→ 输入验证码 → 点「登录」。', 'dim')
         self._log('数据目录：%s' % DATA_DIR, 'dim')
         self.status.configure(text='今日已学 %.1f 分钟' % (self.daily_sec / 60))
+        if self.acct.get('user'):
+            self._log('已带出上次的账号：%s' % self.acct['user'], 'dim')
         if os.path.exists(COOKIE_PATH):
             self.root.after(600, self._refresh)
 
@@ -900,19 +1103,172 @@ class App:
         })
         save_json(CFG_PATH, self.cfg)
 
+    # ---- 账号 / 登录 ----
+    def _toggle_pwd(self):
+        self.ent_pwd.configure(show='' if self.var_showpwd.get() else '●')
+
+    def _close_login_driver(self):
+        if self.login_driver:
+            try:
+                self.login_driver.quit()
+            except Exception:
+                pass
+            self.login_driver = None
+        if self._login_lock_held:
+            self._login_lock_held = False
+            try:
+                BROWSER_LOCK.release()
+            except Exception:
+                pass
+
+    def _set_acct_state(self, text, color='#b26b00'):
+        self.lbl_acct.configure(text=text, foreground=color)
+
+    def _acct_browser(self):
+        """扫码/浏览器登录（老办法，微信扫码用这个）"""
+        if self.login_driver:
+            self._close_login_driver()
+        self.btn_acct_qr.configure(state='disabled')
+        self._log('打开浏览器窗口，请完成登录…')
+        do_login(self._log, lambda: self.root.after(0, self._on_browser_login_done))
+
+    def _on_browser_login_done(self):
+        self.btn_acct_qr.configure(state='normal')
+        self.root.after(300, self._refresh)
+
+    def _acct_captcha(self):
+        if self.worker and self.worker.is_alive():
+            self._log('任务运行中，先停止再登录', 'warn')
+            return
+        self.btn_captcha.configure(state='disabled')
+        threading.Thread(target=self._captcha_worker, daemon=True).start()
+
+    def _captcha_worker(self):
+        try:
+            if self.login_driver is None:
+                if not BROWSER_LOCK.acquire(timeout=8):
+                    self._log('浏览器正忙，稍后再试', 'warn')
+                    return
+                self._login_lock_held = True
+                self.login_driver = make_driver(headless=True)
+                open_login_page(self.login_driver, clear=True)
+            path = os.path.join(DATA_DIR, 'captcha.png')
+            if fetch_captcha(self.login_driver, path):
+                self.root.after(0, lambda: self._show_captcha(path))
+                self._log('验证码已刷新，照图输入后点「登录」')
+            else:
+                self._log('验证码获取失败，再点一次「换一张」', 'err')
+        except Exception as e:
+            self._log('验证码异常：%s' % str(e).split('\n')[0][:120], 'err')
+        finally:
+            self.root.after(0, lambda: self.btn_captcha.configure(state='normal'))
+
+    def _show_captcha(self, path):
+        try:
+            img = tk.PhotoImage(file=path)
+            self._captcha_img = img
+            self.lbl_captcha.configure(image=img, text='', width=img.width(), height=img.height())
+        except Exception as e:
+            self.lbl_captcha.configure(text='图片加载失败', image='')
+
+    def _acct_login(self):
+        user = self.var_user.get().strip()
+        pwd = self.var_pwd.get()
+        code = self.var_code.get().strip()
+        if not user or not pwd:
+            messagebox.showwarning(APP_NAME, '请填写账号和密码')
+            return
+        if self.login_driver is None:
+            self._log('先取一张验证码…', 'warn')
+            self._acct_captcha()
+            return
+        if not code:
+            messagebox.showwarning(APP_NAME, '请输入图片上的验证码')
+            return
+        remember = bool(self.var_remember.get())
+        self.btn_acct_login.configure(state='disabled')
+        threading.Thread(target=self._login_worker, args=(user, pwd, code, remember), daemon=True).start()
+
+    def _login_worker(self, user, pwd, code, remember=True):
+        try:
+            res = submit_password_login(self.login_driver, user, pwd, code)
+            state = res.get('state')
+            result = res.get('result')
+            data = res.get('data')
+            # 平台约定：state=1 且 result!=7 且 data 有跳转地址才算成功
+            ok = (state == 1) and (result != 7) and bool(data)
+            if ok:
+                # 登录成功：落地 cookie + 记住密码
+                try:
+                    self.login_driver.get(HOME)
+                    time.sleep(1.5)
+                except Exception:
+                    pass
+                dump_cookies(self.login_driver)
+                save_account(user, pwd, remember)
+                name = page_user_name(self.login_driver)
+                self._close_login_driver()
+                self.root.after(0, lambda: self._on_login_ok(name))
+            else:
+                msg = res.get('msg') or '账号或密码/验证码不正确'
+                self._log('登录失败：%s' % msg, 'err')
+                path = os.path.join(DATA_DIR, 'captcha.png')
+                try:
+                    if fetch_captcha(self.login_driver, path):
+                        self.root.after(0, lambda: self._show_captcha(path))
+                except Exception:
+                    pass
+                self.root.after(0, lambda: self.var_code.set(''))
+        except Exception as e:
+            self._log('登录异常：%s' % str(e).split('\n')[0][:120], 'err')
+        finally:
+            self.root.after(0, lambda: self.btn_acct_login.configure(state='normal'))
+
+    def _on_login_ok(self, name):
+        self.logged_in = True
+        self.user_name = name
+        self._set_acct_state('● 已登录 %s' % (name or ''), '#1a7f37')
+        self._log('✓ 登录成功%s' % (('：' + name) if name else ''), 'ok')
+        self.var_code.set('')
+        self.lbl_captcha.configure(image='', text='已登录', width=16, height=2)
+        self.root.after(300, self._refresh)
+
+    def _acct_switch(self):
+        """换账号：清掉本地登录态和已存密码，回到未登录"""
+        if self.worker and self.worker.is_alive():
+            self._log('任务运行中，先停止再换账号', 'warn')
+            return
+        if not messagebox.askyesno(APP_NAME, '退出当前账号并清空已保存的密码？\n（重新登录时填新账号即可）'):
+            return
+        self._close_login_driver()
+        try:
+            if os.path.exists(COOKIE_PATH):
+                os.remove(COOKIE_PATH)
+        except Exception:
+            pass
+        save_account('', '', False)
+        self.var_pwd.set('')
+        self.var_code.set('')
+        self.var_remember.set(False)
+        self.logged_in = False
+        self.user_name = ''
+        self._set_acct_state('● 未登录')
+        self.lbl_captcha.configure(image='', text='点「换一张」获取', width=16, height=2)
+        self._log('已退出登录，请填写新账号后点「登录」', 'warn')
+
     def _login(self):
-        self.btn_login.configure(state='disabled')
-        do_login(self._log, lambda: self.root.after(0, lambda: self.btn_login.configure(state='normal')))
+        self._acct_browser()
 
     def _refresh(self):
         self._save_cfg()
+        self._close_login_driver()
         self._log('读取培训包与课件列表…')
         threading.Thread(target=self._refresh_worker, daemon=True).start()
 
     def _refresh_worker(self):
         d = None
-        if not BROWSER_LOCK.acquire(timeout=60):
-            self._log('浏览器正忙，请稍后刷新', 'warn')
+        if not BROWSER_LOCK.acquire(timeout=8):
+            self._log('浏览器正忙（登录窗口还开着？），先关掉再刷新', 'warn')
             return
         try:
             d = make_driver(headless=True)
@@ -928,7 +1284,9 @@ class App:
                 d.get(HOME)
                 time.sleep(1.5)
             if is_login_page(d):
-                self._log('未登录，请先点「登录」', 'err')
+                self._log('未登录：请在「账号」区填账号密码登录，或点「扫码登录」', 'err')
+                self.root.after(0, lambda: self._set_acct_state('● 未登录'))
+                self.root.after(0, lambda: setattr(self, 'logged_in', False))
                 return
             dump_cookies(d)
             import re
@@ -942,7 +1300,8 @@ class App:
                 info = js_fetch(d, '/exercise/ExerciseCourse/GetPackageInfoById?packageId=' + plans[0]['pkg'])
                 pkg = (info or {}).get('Package_Name', '') if isinstance(info, dict) else ''
             self.plans = plans
-            self.root.after(0, lambda: self._apply_plans(plans, pkg))
+            uname = page_user_name(d)
+            self.root.after(0, lambda: self._apply_plans(plans, pkg, uname))
             if plans:
                 self._refresh_list(d, self.cfg.get('plan_id') or plans[0]['id'])
         except Exception as e:
@@ -962,9 +1321,13 @@ class App:
         done = len([c for c in arr if int(c.get('Learning_state', -1)) == 1])
         self.root.after(0, lambda: self._apply_list(arr, done))
 
-    def _apply_plans(self, plans, pkg):
+    def _apply_plans(self, plans, pkg, uname=''):
         self.plans = plans
         self.lbl_pkg.configure(text='培训包：%s' % (pkg or '未读取'))
+        if uname:
+            self.logged_in = True
+            self.user_name = uname
+            self._set_acct_state('● 已登录 %s' % uname, '#1a7f37')
         self.cb_plan['values'] = ['%s  %s' % (p['name'], p['pct']) for p in plans]
         idx = 0
         for i, p in enumerate(plans):
@@ -991,11 +1354,15 @@ class App:
         if not self.cfg.get('plan_id'):
             messagebox.showwarning(APP_NAME, '请先「刷新列表」并选择学习计划')
             return
+        self._close_login_driver()  # 释放浏览器锁给引擎
         self.engine = Engine(self.cfg, self._log, self._on_state)
         self.btn_start.configure(state='disabled')
         self.btn_stop.configure(state='normal')
         self.btn_pause.configure(state='normal', text='暂停')
-        self.btn_login.configure(state='disabled')
+        self.btn_acct_login.configure(state='disabled')
+        self.btn_acct_qr.configure(state='disabled')
+        self.btn_acct_switch.configure(state='disabled')
+        self.btn_captcha.configure(state='disabled')
         self.btn_refresh.configure(state='disabled')
         self.worker = threading.Thread(target=self._engine_thread, daemon=True)
         self.worker.start()
@@ -1010,7 +1377,10 @@ class App:
         self.btn_start.configure(state='normal')
         self.btn_stop.configure(state='disabled')
         self.btn_pause.configure(state='disabled', text='暂停')
-        self.btn_login.configure(state='normal')
+        self.btn_acct_login.configure(state='normal')
+        self.btn_acct_qr.configure(state='normal')
+        self.btn_acct_switch.configure(state='normal')
+        self.btn_captcha.configure(state='normal')
         self.btn_refresh.configure(state='normal')
         self.status.configure(text='已结束')
         if self.engine:
