@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         教父播放页 · 本地播放器
 // @namespace    flywind.local
-// @version      1.1.0
+// @version      1.2.0
 // @description  识别网页已加载的 MP4/HLS，手动点击交给 PotPlayer 或 SenPlayer。
 // @match        https://www.xn--wcv59z.com/py/*
 // @match        https://xn--wcv59z.com/py/*
@@ -36,22 +36,28 @@
   function findMedia() {
     const found = new Map();
     const canReadTiming = location.pathname + location.search === initialPath;
+    function add(value, base, entry) {
+      const u = httpUrl(value, base);
+      if (!u || !MEDIA.test(u.pathname)) return;
+      const previous = found.get(u.href);
+      if (!previous || entry.rank > previous.rank ||
+          (entry.rank === previous.rank && entry.time > previous.time)) {
+        found.set(u.href, { href: u.href, ...entry });
+      }
+    }
     function scan(doc, depth) {
+      const clock = doc.defaultView?.performance;
       for (const v of doc.querySelectorAll('video')) {
         if (v.mediaKeys) continue;
-        const add = value => {
-          const u = httpUrl(value, doc.baseURI);
-          if (u && MEDIA.test(u.pathname)) found.set(u.href, '视频标签');
-        };
-        add(v.currentSrc);
-        add(v.getAttribute('src'));
-        for (const s of v.querySelectorAll('source[src]')) add(s.getAttribute('src'));
+        const active = !v.paused && !v.ended && v.readyState >= 2;
+        add(v.currentSrc, doc.baseURI, { label: '当前视频', rank: active ? 4 : 3, time: 0 });
+        for (const value of [v.getAttribute('src'), ...Array.from(v.querySelectorAll('source[src]'), s => s.getAttribute('src'))]) {
+          add(value, doc.baseURI, { label: '视频标签', rank: 1, time: 0 });
+        }
       }
-      if (canReadTiming) {
-        const entries = doc.defaultView?.performance.getEntriesByType('resource') || [];
-        for (const entry of [...entries].reverse()) {
-          const u = httpUrl(entry.name);
-          if (u && MEDIA.test(u.pathname) && !found.has(u.href)) found.set(u.href, '已加载资源');
+      if (canReadTiming && clock) {
+        for (const entry of clock.getEntriesByType('resource')) {
+          add(entry.name, undefined, { label: '已加载资源', rank: 2, time: (clock.timeOrigin || 0) + entry.startTime });
         }
       }
       if (depth < 2) for (const frame of doc.querySelectorAll('iframe')) {
@@ -59,7 +65,7 @@
       }
     }
     scan(document, 0);
-    return [...found.entries()].slice(0, 20);
+    return [...found.values()].sort((a, b) => b.rank - a.rank || b.time - a.time).slice(0, 20);
   }
 
   function launch(url) {
@@ -82,6 +88,7 @@
   const ui = host.attachShadow({ mode: 'closed' });
   const style = document.createElement('style');
   style.textContent = 'button,input{font:inherit}button{cursor:pointer;padding:7px 10px;color:#102029;background:#e7f2ff;border:1px solid #bacce0;border-radius:8px}button:focus-visible,input:focus-visible{outline:2px solid #2487ff}section{margin-bottom:8px;padding:12px;max-width:min(330px,85vw);border-radius:10px;background:#fff;color:#182534;box-shadow:0 3px 16px #0004}section[hidden]{display:none}ul{padding-left:0;list-style:none;max-height:35vh;overflow:auto}li button{margin-bottom:4px;text-align:left;overflow-wrap:anywhere}input{width:95%;padding:5px;margin:5px 0}p{margin:0 0 8px}:host{font:14px/1.5 system-ui,sans-serif}';
+  style.textContent += '.launch{display:grid;place-items:center;margin-left:auto;width:36px;height:36px;padding:0;border:0;border-radius:50%;background:transparent}.launch:hover .glyph,.launch:focus-visible .glyph{background:#173d5e}.glyph{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:#253543ed;color:#fff;box-shadow:0 1px 5px #0004;font:12px/1 system-ui,sans-serif}.touch{width:44px;height:44px}';
   if (ios) style.textContent += 'button{min-height:44px}input{font-size:16px}';
   const box = document.createElement('section');
   box.hidden = true;
@@ -100,17 +107,20 @@
 
   function refresh(autoOpen) {
     const candidates = findMedia();
-    if (autoOpen && candidates.length === 1) return launch(new URL(candidates[0][0]));
+    if (autoOpen && candidates.length) {
+      box.hidden = true;
+      return launch(new URL(candidates[0].href));
+    }
     box.hidden = false;
     list.replaceChildren();
     note.textContent = candidates.length
       ? '请选择正片地址，也可以手动粘贴直链。'
       : '没找到直链。先在原网页点播放几秒，再点重新识别；换集后也可刷新页面。';
-    for (const [href, source] of candidates) {
+    for (const { href, label } of candidates) {
       const u = new URL(href);
       const caption = u.hostname + ' · ' + (u.pathname.split('/').pop() || u.pathname).slice(0, 70);
       const li = document.createElement('li');
-      li.append(button(source + '：' + caption, () => launch(u)));
+      li.append(button(label + '：' + caption, () => launch(u)));
       list.append(li);
     }
   }
@@ -126,6 +136,20 @@
       else note.textContent = '请输入完整的 HTTP(S) 视频直链，不是播放页网址。';
     }),
     button('关闭', () => { box.hidden = true; }));
-  ui.append(style, box, button('用 ' + player + ' 打开', () => refresh(true)));
+  const trigger = button('', () => refresh(true));
+  trigger.className = ios ? 'launch touch' : 'launch';
+  trigger.title = '用 ' + player + ' 播放';
+  trigger.setAttribute('aria-label', trigger.title);
+  const glyph = document.createElement('span');
+  glyph.className = 'glyph';
+  glyph.textContent = '▶';
+  glyph.setAttribute('aria-hidden', 'true');
+  trigger.append(glyph);
+  if (!ios) trigger.addEventListener('contextmenu', e => {
+    if (!e.isTrusted) return;
+    e.preventDefault();
+    refresh(false);
+  });
+  ui.append(style, box, trigger);
   document.body.append(host);
 })();
