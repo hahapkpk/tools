@@ -1,7 +1,7 @@
 {
-  "updated_at_utc": "2026-12-05T07:51:46+00:00",
-  "channel_count": 30,
-  "stream_count": 37,
+  "updated_at_utc": "2026-12-05T20:33:05+00:00",
+  "channel_count": 29,
+  "stream_count": 36,
   "priority_channels": {
     "CCTV-1": {
       "verified": 0,
@@ -25,7 +25,7 @@
     },
     "CCTV-5": {
       "verified": 0,
-      "unverified_fallback": 1
+      "unverified_fallback": 0
     },
     "CCTV-5+": {
       "verified": 0,
@@ -80,8 +80,8 @@
       "unverified_fallback": 0
     },
     "浙江卫视": {
-      "verified": 0,
-      "unverified_fallback": 1
+      "verified": 1,
+      "unverified_fallback": 0
     },
     "江苏卫视": {
       "verified": 0,
@@ -133,16 +133,15 @@
     }
   },
   "verification": {
-    "verified_entries": 3,
-    "unverified_fallback_entries": 34,
-    "rejected_candidates": 177,
-    "candidate_urls": 180,
+    "verified_entries": 4,
+    "unverified_fallback_entries": 32,
+    "rejected_candidates": 181,
+    "candidate_urls": 185,
     "rejected_reasons": {
-      "fetch_error": 82,
-      "slow": 44,
-      "segment_failed": 40,
-      "short_sample": 5,
-      "high_latency": 1,
+      "fetch_error": 87,
+      "slow": 47,
+      "segment_failed": 36,
+      "short_sample": 6,
       "not_live": 1,
       "http_404": 1,
       "http_502": 1,
@@ -156,12 +155,12 @@
   "sources": [
     {
       "source": "OrangeWay520",
-      "downloaded": 411,
+      "downloaded": 384,
       "status": "ok"
     },
     {
       "source": "Lightconer",
-      "downloaded": 427,
+      "downloaded": 423,
       "status": "ok"
     },
     {
