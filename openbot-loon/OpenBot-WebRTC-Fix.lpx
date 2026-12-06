@@ -1,5 +1,5 @@
-#!name = OpenBot 境内直连・境外 Global
-#!desc = OpenBot 专用分流：已知国内对端与内网直连，已记录境外服务 IP 代理，OpenBot 域名按 GeoIP CN 判断；在插件设置中将 PROXY 绑定 Global。保留真实 IP、MITM 排除。
+#!name = OpenBot 网络兼容（WebRTC 断流修复）
+#!desc = 修复 Loon 开启时 OpenBot WebRTC 重连异常：真实 IP、直连、TUN/HTTP Proxy 绕过及 MITM 排除，含内网/Tailscale 旁路。2026-12-06 补齐已记录 IP 及日本节点候选地址旁路。STUN 与 UDP fallback 需在主配置手动设置。启用前停用原 OpenBot PROXY 分流订阅。
 #!author = hahapkpk
 #!homepage = https://github.com/hahapkpk/tools/tree/main/openbot-loon
 #!icon = https://openbot.run/icon-512x512.png
@@ -8,48 +8,63 @@
 #!tag = 网络优化,OpenBot
 #!type = normal
 
-# 主配置 [Plugin] 中使用以下条目（替换旧条目，不要重复添加）：
-# https://raw.githubusercontent.com/hahapkpk/tools/refs/heads/main/openbot-loon/OpenBot-WebRTC-Fix.lpx, policy=Global, enabled=true
-# LPX 中 PROXY 映射为插件绑定的 Global；并非全局代理模式。
-# 主配置及其他插件中若仍存在 OpenBot 域名或境外服务 IP 的 bypass-tun/skip-proxy，需手动移除。
-# 主配置 [General]：disable-stun = false；udp-fallback-mode = DIRECT（插件不能设置这两项）。
-# 日本节点历史信令记录含 STUN 3478、TURN UDP/TCP 3478、TURNS TCP 443；代理节点需支持 UDP。
-# WebSocket host_unavailable 应检查主机注册；代理不能保证恢复。
-# 国内指 GeoIP CN（中国大陆）；已记录服务 IP 按此前抓包分类，实际地理归属可能变化。
-# 不使用全局 GEOIP/FINAL 规则，避免劫持其他应用流量。
+# 官方建议：https://github.com/nightly-labs/openbot/blob/main/docs/TROUBLESHOOTING.md
+# 历史问题见 nightly-labs/openbot#10433：Fake-IP 可能影响 STUN/TURN 解析及 ICE 候选获取。
+# 2026-12-06 晚间信令记录：日本节点 turn-jp.openbot.run 下发 STUN 3478、TURN 3478 UDP/TCP、TURNS 443 TCP。
+# 各传输方式实际可达性及最终选中的 ICE 路径仍需实测。
+# 本插件只解决 Loon 侧；以下两项 Loon 官方插件 [General] 白名单不含，插件写了也不生效，
+# 必须在主配置 [General] 里手动加（见 Loon 设置步骤）：
+# disable-stun = false
+# udp-fallback-mode = DIRECT
+# TURN 中继 IP 来自本次抓包，可能随服务器调度改变。
+# 两个 Cloudflare 共享 IP 经用户实测，保留精确 /32 直连和旁路；不扩大到共享网段。
+# 2026-12-06：为已有六个服务器 IP 补齐 bypass-tun / skip-proxy；部分节点旁路效果仍待实测。
+# signal-us.openbot.run 已由域名后缀覆盖；若 WebSocket 返回 host_unavailable，应检查主机信令在线状态。
+# 36.155.215.118 本次未复现，暂不加入规则。
 
 [General]
+
 real-ip = openbot.run,*.openbot.run,openbot.site,*.openbot.site
-bypass-tun = 192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,100.64.0.0/10,111.46.161.132/32,111.46.161.133/32,111.46.161.134/32,111.46.161.135/32
-skip-proxy = 192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,100.64.0.0/10,111.46.161.132/32,111.46.161.133/32,111.46.161.134/32,111.46.161.135/32
+
+bypass-tun = openbot.run,*.openbot.run,openbot.site,*.openbot.site,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,100.64.0.0/10,172.255.212.149/32,111.46.161.132/32,111.46.161.133/32,111.46.161.134/32,111.46.161.135/32,172.67.136.14/32,104.21.46.68/32,23.106.44.143/32,23.106.243.56/32,95.216.243.233/32,65.109.88.58/32,23.81.40.73/32,172.234.94.147/32
+
+skip-proxy = openbot.run,*.openbot.run,openbot.site,*.openbot.site,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,100.64.0.0/10,172.255.212.149/32,111.46.161.132/32,111.46.161.133/32,111.46.161.134/32,111.46.161.135/32,172.67.136.14/32,104.21.46.68/32,23.106.44.143/32,23.106.243.56/32,95.216.243.233/32,65.109.88.58/32,23.81.40.73/32,172.234.94.147/32
 
 [Rule]
-# 已知国内对端及内网
+
+# 主域 + 全部子域：api / signal / turn / signal-us / signal-sg / turn-sg 等已由后缀覆盖，
+# 包括 signal-jp.openbot.run 与 turn-jp.openbot.run；STUN/TURN 解析失败可能导致断流。
+DOMAIN-SUFFIX,openbot.run,DIRECT
+
+# 托管站点，泛解析（任意子域都指向同一 Cloudflare 入口）
+DOMAIN-SUFFIX,openbot.site,DIRECT
+
+# 内网主机 / Tailscale 主机直连（主机在局域网或 100.64.0.0/10 时用）
 IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
 IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
 IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
 IP-CIDR,100.64.0.0/10,DIRECT,no-resolve
+
+IP-CIDR,172.67.136.14/32,DIRECT,no-resolve
+IP-CIDR,104.21.46.68/32,DIRECT,no-resolve
+IP-CIDR,172.255.212.149/32,DIRECT,no-resolve
+IP-CIDR,23.106.44.143/32,DIRECT,no-resolve
+IP-CIDR,23.106.243.56/32,DIRECT,no-resolve
+IP-CIDR,95.216.243.233/32,DIRECT,no-resolve
+
+# 补充赫尔辛基备用节点（尚待设备实测）
+IP-CIDR,65.109.88.58/32,DIRECT,no-resolve
+
+# 用户指定的 WebRTC 对端动态地址池（仅覆盖四个已知 IP）
 IP-CIDR,111.46.161.132/32,DIRECT,no-resolve
 IP-CIDR,111.46.161.133/32,DIRECT,no-resolve
 IP-CIDR,111.46.161.134/32,DIRECT,no-resolve
 IP-CIDR,111.46.161.135/32,DIRECT,no-resolve
 
-# OpenBot 域名按目标 IP 的 GeoIP 判断；不设置无条件域名后缀代理，避免覆盖 CN 判断。
-AND,((DOMAIN-SUFFIX,openbot.run),(GEOIP,CN)),DIRECT
-AND,((DOMAIN-SUFFIX,openbot.run),(NOT,((GEOIP,CN)))),PROXY
-AND,((DOMAIN-SUFFIX,openbot.site),(GEOIP,CN)),DIRECT
-AND,((DOMAIN-SUFFIX,openbot.site),(NOT,((GEOIP,CN)))),PROXY
-
-# 已记录境外服务/ICE 地址（精确 /32，不扩大网段）
-IP-CIDR,172.67.136.14/32,PROXY,no-resolve
-IP-CIDR,104.21.46.68/32,PROXY,no-resolve
-IP-CIDR,172.255.212.149/32,PROXY,no-resolve
-IP-CIDR,23.106.44.143/32,PROXY,no-resolve
-IP-CIDR,23.106.243.56/32,PROXY,no-resolve
-IP-CIDR,95.216.243.233/32,PROXY,no-resolve
-IP-CIDR,65.109.88.58/32,PROXY,no-resolve
-IP-CIDR,23.81.40.73/32,PROXY,no-resolve
-IP-CIDR,172.234.94.147/32,PROXY,no-resolve
+# 日本节点 ICE 候选地址（2026-12-06 晚间抓包；关联地址仍待实测）
+IP-CIDR,23.81.40.73/32,DIRECT,no-resolve
+IP-CIDR,172.234.94.147/32,DIRECT,no-resolve
 
 [MitM]
+
 hostname = -openbot.run,-*.openbot.run,-openbot.site,-*.openbot.site
