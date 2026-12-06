@@ -68,6 +68,10 @@ DEFAULTS = {
     'auto_signin': True,
     'skip_face': True,
     'headless': True,
+    'multi_plan': True,
+    'session_size': 3,
+    'session_break_min': 20,
+    'session_break_max': 60,
 }
 
 
@@ -533,6 +537,7 @@ class Engine:
         self.face_skip = False
         self.face_refresh = False
         self.face_progress = ''
+        self.fail_count = {}
         self.emit = emit          # emit(text, kind)
         self.on_state = on_state  # on_state(dict)
         self.driver = None
@@ -683,21 +688,64 @@ class Engine:
             self.emit('没读到学习计划（可能未报名）', 'err')
             return
 
-        plan_id = self.cfg.get('plan_id') or self.plans[0]['id']
-        self.cfg['plan_id'] = plan_id
-        name = next((p['name'] for p in self.plans if p['id'] == plan_id), plan_id)
         self.emit('培训包：%s' % (self.pkg or '—'))
-        self.emit('学习计划：%s' % name)
+        if self.cfg.get('multi_plan'):
+            plan_ids = [p['id'] for p in self.plans]
+        else:
+            plan_ids = [self.cfg.get('plan_id') or self.plans[0]['id']]
 
+        for pi, plan_id in enumerate(plan_ids):
+            if self.stop_flag:
+                break
+            if self.daily_sec >= self.cfg['daily_min'] * 60:
+                self.emit('⏸ 今日上限已到（%d 视频分钟）' % self.cfg['daily_min'], 'warn')
+                break
+            if self.run_done >= self.cfg['max_per_run']:
+                self.emit('⏸ 本轮已学 %d 个课件，按设置停下' % self.run_done, 'warn')
+                break
+
+            pname = next((p['name'] for p in self.plans if p['id'] == plan_id), plan_id)
+            self.cfg['plan_id'] = plan_id
+            self.cfg['plan_name'] = pname
+            if len(plan_ids) > 1:
+                self.emit('=== 计划 %d/%d：%s ===' % (pi + 1, len(plan_ids), pname))
+            else:
+                self.emit('学习计划：%s' % pname)
+
+            if self._run_plan(plan_id, pname) == 'stop':
+                break
+
+    def _break_after(self):
+        """学完一个课件后的休息：每 session_size 个来一次长休息"""
+        n = max(1, int(self.cfg.get('session_size') or 3))
+        if self.run_done % n == 0:
+            lo = int(self.cfg.get('session_break_min') or 20)
+            hi = int(self.cfg.get('session_break_max') or 60)
+            hi = max(lo, hi)
+            mins = random.randint(lo, hi)
+            self.emit('☕ 这一段学完 %d 个，长休息 %d 分钟（模拟离开）' % (n, mins))
+            self._sleep(mins * 60)
+            return
+        wait = random.randint(int(self.cfg['break_min']), int(self.cfg['break_max']))
+        if random.random() < 0.12:
+            wait = random.randint(180, 480)
+            self.emit('☕ 长休息 %d 秒（模拟离开）' % wait)
+        else:
+            self.emit('☕ 休息 %d 秒' % wait)
+        self._sleep(wait)
+
+    def _run_plan(self, plan_id, pname):
+        """跑一个学习计划，返回 'done' 或 'stop'"""
+        retry = []
         while not self.stop_flag:
             self._wait_unpause()
             if self.stop_flag:
-                break
+                return 'stop'
 
             self._load_list(plan_id)
             if not self.list:
                 self.emit('课件列表为空', 'err')
-                break
+                return 'done'
 
             done = [c for c in self.list if int(c.get('Learning_state', -1)) == 1]
             pending = [c for c in self.list
@@ -706,19 +754,35 @@ class Engine:
             self._state(done=len(done), total=len(self.list))
 
             if not pending:
+                if retry and not self.stop_flag:
+                    self.emit('↻ 《%s》有 %d 个课件失败，重试一轮' % (pname, len(retry)))
+                    for cw in retry:
+                        if self.stop_flag or self.run_done >= self.cfg['max_per_run']:
+                            break
+                        if self.daily_sec >= self.cfg['daily_min'] * 60:
+                            break
+                        ok2, r2 = self._do_courseware(cw)
+                        self._report(cw, ok2, 'retry:' + (r2 or ''))
+                        if ok2:
+                            self.run_done += 1
+                            self._state(run_done=self.run_done)
+                            self.emit('  ✓ 重试成功（第 %d 个）' % self.run_done, 'ok')
+                    retry = []
                 left = len([c for c in self.list if int(c.get('Learning_state', -1)) != 1])
-                if left and self.skipped_face:
-                    self.emit('剩下 %d 个课件都需要人脸识别：取消勾选「不扫码」，扫一次码即可解锁后续'
-                              % left, 'warn')
+                if not left:
+                    self.emit('🎉 《%s》全部课件已完成' % pname, 'ok')
+                elif self.skipped_face:
+                    self.emit('《%s》还剩 %d 个课件需要人脸识别：取消勾选「不扫码」，'
+                              '点「批量扫码」一次性解锁' % (pname, left), 'warn')
                 else:
-                    self.emit('🎉 该计划全部课件已完成', 'ok')
-                break
+                    self.emit('《%s》还剩 %d 个课件没学成（见日志，已跳过）' % (pname, left), 'warn')
+                return 'done'
             if self.daily_sec >= self.cfg['daily_min'] * 60:
                 self.emit('⏸ 今日上限已到（%d 视频分钟）' % self.cfg['daily_min'], 'warn')
-                break
+                return 'stop'
             if self.run_done >= self.cfg['max_per_run']:
                 self.emit('⏸ 本轮已学 %d 个课件，按设置停下' % self.run_done, 'warn')
-                break
+                return 'stop'
 
             # 先续学「观看中」，再学「未观看」
             pending.sort(key=lambda c: 0 if int(c.get('Learning_state', -1)) == 0 else 1)
@@ -730,15 +794,11 @@ class Engine:
             if ok:
                 self.run_done += 1
                 self.face_streak = 0
+                retry = [c for c in retry
+                         if c['LearningPlan_Courseware_Id'] != cw['LearningPlan_Courseware_Id']]
                 self._state(run_done=self.run_done)
                 if self.run_done < self.cfg['max_per_run'] and not self.stop_flag:
-                    wait = random.randint(int(self.cfg['break_min']), int(self.cfg['break_max']))
-                    if random.random() < 0.12:
-                        wait = random.randint(180, 480)
-                        self.emit('☕ 长休息 %d 秒（模拟离开）' % wait)
-                    else:
-                        self.emit('☕ 休息 %d 秒' % wait)
-                    self._sleep(wait)
+                    self._break_after()
             elif reason == 'face':
                 self.skipped_face += 1
                 self.face_streak += 1
@@ -746,16 +806,25 @@ class Engine:
                 if self.face_streak >= 6:
                     self.emit('⏹ 连续 %d 个课件都要人脸识别，整批被卡住了。'
                               '取消勾选「不扫码」扫一次码再跑。' % self.face_streak, 'warn')
-                    break
+                    return 'stop'
                 if not self._sleep(1):
-                    break
+                    return 'stop'
             elif reason in ('daily', 'hour'):
-                break
+                return 'stop'
             elif reason == 'stopped':
-                break
+                return 'stop'
             else:
+                fid = cw['LearningPlan_Courseware_Id']
+                self.fail_count[fid] = self.fail_count.get(fid, 0) + 1
+                if self.fail_count[fid] >= 3:
+                    self.emit('  ⏭ 这个课件连续失败 %d 次，先跳过，留到最后重试'
+                              % self.fail_count[fid], 'warn')
+                    self.skip_ids.add(fid)
+                    if not any(c['LearningPlan_Courseware_Id'] == fid for c in retry):
+                        retry.append(cw)
                 if not self._sleep(3):
-                    break
+                    return 'stop'
+        return 'stop'
 
     # ---- 批量扫码（只解锁，不学习）----
     def scan_batch(self, limit=10):
@@ -1349,6 +1418,9 @@ class App:
         self.var_tick = tk.IntVar(value=int(self.cfg['tick_sec']))
         self.var_bmin = tk.IntVar(value=int(self.cfg['break_min']))
         self.var_bmax = tk.IntVar(value=int(self.cfg['break_max']))
+        self.var_seg = tk.IntVar(value=int(self.cfg.get('session_size') or 3))
+        self.var_segmin = tk.IntVar(value=int(self.cfg.get('session_break_min') or 20))
+        self.var_segmax = tk.IntVar(value=int(self.cfg.get('session_break_max') or 60))
 
         ttk.Label(box, text='倍速', style='Card.TLabel').grid(row=0, column=0, sticky='e', padx=(0, 4))
         cb = ttk.Combobox(box, textvariable=self.var_speed, state='readonly', width=5,
@@ -1384,6 +1456,18 @@ class App:
                         variable=self.var_headless).pack(side='left', padx=(16, 0))
         tk.Label(chk2, text='（人脸二维码直接显示在本程序里）', bg='#ffffff', fg='#8b94a7',
                  font=('Microsoft YaHei UI', 9)).pack(side='left', padx=(6, 0))
+
+        chk3 = tk.Frame(box, bg='#ffffff')
+        chk3.grid(row=4, column=0, columnspan=6, sticky='w', pady=(6, 0))
+        self.var_multi = tk.BooleanVar(value=bool(self.cfg.get('multi_plan', True)))
+        ttk.Checkbutton(chk3, text='排队跑完所有学习计划', variable=self.var_multi).pack(side='left', padx=(0, 16))
+        ttk.Label(chk3, text='每', style='Card.TLabel').pack(side='left')
+        ttk.Spinbox(chk3, from_=1, to=50, textvariable=self.var_seg, width=4).pack(side='left', padx=3)
+        ttk.Label(chk3, text='个课件后长休息', style='Card.TLabel').pack(side='left')
+        ttk.Spinbox(chk3, from_=1, to=240, textvariable=self.var_segmin, width=4).pack(side='left', padx=3)
+        ttk.Label(chk3, text='~', style='Card.TLabel').pack(side='left')
+        ttk.Spinbox(chk3, from_=1, to=480, textvariable=self.var_segmax, width=4).pack(side='left', padx=3)
+        ttk.Label(chk3, text='分钟', style='Card.TLabel').pack(side='left')
 
         # ── 操作栏 ──
         _f, bar = self._card(pady=(0, 8))
@@ -1446,6 +1530,10 @@ class App:
             'tick_sec': int(self.var_tick.get() or 30),
             'break_min': int(self.var_bmin.get() or 30),
             'break_max': int(self.var_bmax.get() or 150),
+            'multi_plan': bool(self.var_multi.get()),
+            'session_size': int(self.var_seg.get() or 3),
+            'session_break_min': int(self.var_segmin.get() or 20),
+            'session_break_max': int(self.var_segmax.get() or 60),
             'auto_eval': bool(self.var_eval.get()),
             'auto_homework': bool(self.var_hw.get()),
             'auto_signin': bool(self.var_sign.get()),
