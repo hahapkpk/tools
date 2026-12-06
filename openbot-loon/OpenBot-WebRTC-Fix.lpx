@@ -1,5 +1,5 @@
-#!name = OpenBot 网络兼容（WebRTC 断流修复）
-#!desc = 修复 Loon 开启时 OpenBot WebRTC 重连异常：真实 IP、直连、TUN/HTTP Proxy 绕过及 MITM 排除，含内网/Tailscale 旁路。2026-12-06 补齐已记录 IP 及日本节点候选地址旁路。STUN 与 UDP fallback 需在主配置手动设置。启用前停用原 OpenBot PROXY 分流订阅。
+#!name = OpenBot 纯分流测试
+#!desc = 仅保留原有 OpenBot 域名及 IP 的 DIRECT 分流规则，停用本插件的 real-ip、bypass-tun、skip-proxy 与 MITM 排除，便于隔离测试。
 #!author = hahapkpk
 #!homepage = https://github.com/hahapkpk/tools/tree/main/openbot-loon
 #!icon = https://openbot.run/icon-512x512.png
@@ -8,30 +8,11 @@
 #!tag = 网络优化,OpenBot
 #!type = normal
 
-# 官方建议：https://github.com/nightly-labs/openbot/blob/main/docs/TROUBLESHOOTING.md
-# 历史问题见 nightly-labs/openbot#10433：Fake-IP 可能影响 STUN/TURN 解析及 ICE 候选获取。
-# 2026-12-06 晚间信令记录：日本节点 turn-jp.openbot.run 下发 STUN 3478、TURN 3478 UDP/TCP、TURNS 443 TCP。
-# 各传输方式实际可达性及最终选中的 ICE 路径仍需实测。
-# 本插件只解决 Loon 侧；以下两项 Loon 官方插件 [General] 白名单不含，插件写了也不生效，
-# 必须在主配置 [General] 里手动加（见 Loon 设置步骤）：
-# disable-stun = false
-# udp-fallback-mode = DIRECT
-# TURN 中继 IP 来自本次抓包，可能随服务器调度改变。
-# 两个 Cloudflare 共享 IP 经用户实测，保留精确 /32 直连和旁路；不扩大到共享网段。
-# 2026-12-06：为已有六个服务器 IP 补齐 bypass-tun / skip-proxy；部分节点旁路效果仍待实测。
-# signal-us.openbot.run 已由域名后缀覆盖；若 WebSocket 返回 host_unavailable，应检查主机信令在线状态。
-# 36.155.215.118 本次未复现，暂不加入规则。
-
-[General]
-
-real-ip = openbot.run,*.openbot.run,openbot.site,*.openbot.site
-
-bypass-tun = openbot.run,*.openbot.run,openbot.site,*.openbot.site,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,100.64.0.0/10,172.255.212.149/32,111.46.161.132/32,111.46.161.133/32,111.46.161.134/32,111.46.161.135/32,172.67.136.14/32,104.21.46.68/32,23.106.44.143/32,23.106.243.56/32,95.216.243.233/32,65.109.88.58/32,23.81.40.73/32,172.234.94.147/32
-
-skip-proxy = openbot.run,*.openbot.run,openbot.site,*.openbot.site,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,100.64.0.0/10,172.255.212.149/32,111.46.161.132/32,111.46.161.133/32,111.46.161.134/32,111.46.161.135/32,172.67.136.14/32,104.21.46.68/32,23.106.44.143/32,23.106.243.56/32,95.216.243.233/32,65.109.88.58/32,23.81.40.73/32,172.234.94.147/32
+# 纯分流测试：不下发任何 General 或 MitM 设置。
+# 主配置及其他插件的同类设置不会被此插件撤销。
+# 全部原有 DIRECT 规则保持不变。
 
 [Rule]
-
 # 主域 + 全部子域：api / signal / turn / signal-us / signal-sg / turn-sg 等已由后缀覆盖，
 # 包括 signal-jp.openbot.run 与 turn-jp.openbot.run；STUN/TURN 解析失败可能导致断流。
 DOMAIN-SUFFIX,openbot.run,DIRECT
@@ -64,7 +45,3 @@ IP-CIDR,111.46.161.135/32,DIRECT,no-resolve
 # 日本节点 ICE 候选地址（2026-12-06 晚间抓包；关联地址仍待实测）
 IP-CIDR,23.81.40.73/32,DIRECT,no-resolve
 IP-CIDR,172.234.94.147/32,DIRECT,no-resolve
-
-[MitM]
-
-hostname = -openbot.run,-*.openbot.run,-openbot.site,-*.openbot.site
