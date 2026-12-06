@@ -107,6 +107,22 @@ def save_daily(sec):
 
 
 # ────────────────────────────── 浏览器驱动 ──────────────────────────────
+def beep(kind='ok'):
+    """扫完/出新码给个提示音，不用一直盯着屏幕"""
+    try:
+        import winsound
+        if kind == 'ok':
+            winsound.Beep(1046, 110)
+            time.sleep(0.09)
+            winsound.Beep(1318, 140)
+        elif kind == 'new':
+            winsound.Beep(660, 130)
+        else:
+            winsound.Beep(420, 220)
+    except Exception:
+        pass
+
+
 def kill_stale_chrome():
     """清掉上次残留的、用我们这个 profile 的 Chrome（否则新实例起不来）"""
     try:
@@ -516,6 +532,7 @@ class Engine:
         self.on_face = on_face
         self.face_skip = False
         self.face_refresh = False
+        self.face_progress = ''
         self.emit = emit          # emit(text, kind)
         self.on_state = on_state  # on_state(dict)
         self.driver = None
@@ -575,6 +592,9 @@ class Engine:
             self._state(running=False, phase='idle', cur='')
             self.emit('=== 结束（本轮完成 %d 个，跳过需人脸 %d 个，今日累计 %.1f 分钟）==='
                       % (self.run_done, self.skipped_face, self.daily_sec / 60), 'ok')
+            if self.skipped_face:
+                self.emit('提示：%d 个课件因未扫码被跳过。点「批量扫码」可以把它们一次性解锁，'
+                          '再回来点「开始学习」。' % self.skipped_face, 'warn')
 
     def _close(self):
         if self.ext_driver:
@@ -705,6 +725,7 @@ class Engine:
             cw = pending[0]
 
             ok, reason = self._do_courseware(cw)
+            self._report(cw, ok, reason)
 
             if ok:
                 self.run_done += 1
@@ -742,7 +763,7 @@ class Engine:
             self.emit('浏览器被占用（登录/刷新还没结束），请稍后再试', 'err')
             return
         try:
-            self._scan_batch_inner(limit)
+            return self._scan_batch_inner(limit)
         finally:
             self._close()
             if not self.ext_driver:
@@ -755,13 +776,13 @@ class Engine:
             self.driver = make_driver(headless=self.headless)
             if not self._ensure_login():
                 self.emit('未登录，无法扫码', 'err')
-                return
+                return 0
         plan = self.cfg.get('plan_id')
         self._load_list(plan)
         pending = [c for c in self.list if int(c.get('Learning_state', -1)) != 1][:limit]
         if not pending:
             self.emit('没有待学课件', 'warn')
-            return
+            return 0
         self.emit('=== 批量扫码：%d 个课件（只解锁，不学习）===' % len(pending))
         done = 0
         for cw in pending:
@@ -771,6 +792,7 @@ class Engine:
             name = cw.get('Courseware_Name', '')
             self.emit('▶ 《%s》' % name)
             self._state(cur=name)
+            self.face_progress = '第 %d / %d 个' % (pending.index(cw) + 1, len(pending))
             try:
                 self.driver.get(PLAY + cid)
                 time.sleep(2)
@@ -788,6 +810,7 @@ class Engine:
             else:
                 self.emit('  ⏭ 未扫码，跳过', 'warn')
         self.emit('=== 批量扫码结束：%d/%d 个已解锁 ===' % (done, len(pending)), 'ok')
+        return done
 
     # ---- 数据 ----
     def _load_plans(self):
@@ -808,6 +831,30 @@ class Engine:
         self.list = ((j or {}).get('Data') or {}).get('data') or []
 
     # ---- 单个课件 ----
+    def _report(self, cw, ok, reason):
+        """每个课件学完/失败都记一行，方便事后核对"""
+        try:
+            import csv
+            path = os.path.join(DATA_DIR, 'report.csv')
+            new = not os.path.exists(path)
+            label = {'face': '需人脸未完成', 'hour': '学时限制', 'daily': '今日上限',
+                     'stopped': '手动停止', 'save': '完成失败', 'load': '页面异常',
+                     'logid': '无播放日志', 'dur': '时长未知'}.get(reason, reason or '')
+            with open(path, 'a', encoding='utf-8-sig', newline='') as f:
+                w = csv.writer(f)
+                if new:
+                    w.writerow(['时间', '学习计划', '课件', '时长(分钟)', '结果', '备注'])
+                w.writerow([
+                    datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+                    self.cfg.get('plan_name') or self.cfg.get('plan_id', ''),
+                    cw.get('Courseware_Name', ''),
+                    round(int(cw.get('duration') or 0) / 60, 1),
+                    '完成' if ok else '未完成',
+                    '' if ok else label,
+                ])
+        except Exception:
+            pass
+
     def _do_courseware(self, cw):
         cid = cw['LearningPlan_Courseware_Id']
         name = cw.get('Courseware_Name', '')
@@ -1018,8 +1065,10 @@ class Engine:
                 scanned = False
                 quick = 0
                 if img:
-                    self._face_cb('show', {'img': img, 'name': name})
+                    self._face_cb('show', {'img': img, 'name': name,
+                                           'progress': self.face_progress})
                     self._face_cb('status', {'text': '等待手机扫码… 0s'})
+                    beep('new')
                     self.emit('  二维码 #%d 已生成（%s）' %
                               (seq, datetime.datetime.now().strftime('%H:%M:%S')))
                 else:
@@ -1049,6 +1098,7 @@ class Engine:
                 if self._face_confirm(cid):
                     self._face_cb('hide', {})
                     self.emit('  ✓ 人脸识别通过', 'ok')
+                    beep('ok')
                     return True
                 if scanned and quick < 4:
                     self._face_cb('status', {'text': '已扫码，确认中… %d/4' % quick})
@@ -1706,12 +1756,22 @@ class App:
         self.worker.start()
 
     def _scan_thread(self):
+        done = 0
         try:
-            self.engine.scan_batch(int(self.cfg.get('max_per_run') or 10))
+            done = self.engine.scan_batch(int(self.cfg.get('max_per_run') or 10)) or 0
         except Exception as e:
             self._log('批量扫码异常：%s' % str(e).split(chr(10))[0][:120], 'err')
         finally:
             self.ui(self._on_finish)
+        if done and self.cfg.get('auto_learn_after_scan', True):
+            self._log('✓ 已解锁 %d 个，5 秒后自动开始学习（点「停止」可取消）' % done, 'ok')
+            for _ in range(10):
+                time.sleep(0.5)
+                if self.engine and self.engine.stop_flag:
+                    self._log('已取消自动开始')
+                    return
+            self.worker = None          # 让 _start 的存活检查放行
+            self.ui(self._start)
 
     def _engine_thread(self):
         try:
@@ -1757,6 +1817,9 @@ class App:
         self.face_title = tk.Label(w, text='', bg='#ffffff', fg='#6b7484',
                                    font=('Microsoft YaHei UI', 9), wraplength=380, justify='left')
         self.face_title.pack(anchor='w', padx=18)
+        self.face_prog_lbl = tk.Label(w, text='', bg='#ffffff', fg='#2f7cff',
+                                      font=('Microsoft YaHei UI', 11, 'bold'))
+        self.face_prog_lbl.pack(anchor='w', padx=18, pady=(4, 0))
 
         tip = chr(10).join([
             '1. 打开手机「掌上华医 / 华医网」APP',
@@ -1848,6 +1911,8 @@ class App:
             self._build_face_win()
             self.face_name = payload.get('name', '')
             self.face_title.configure(text='《%s》需要人脸识别' % self.face_name)
+            if getattr(self, 'face_prog_lbl', None):
+                self.face_prog_lbl.configure(text=payload.get('progress') or '')
             self._set_face_img(payload.get('img') or '')
             self.face_win.deiconify()
             self.face_win.lift()
