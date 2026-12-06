@@ -31,6 +31,7 @@ import webbrowser
 import ctypes
 import socket
 import urllib.parse
+import subprocess
 from ctypes import wintypes
 
 import tkinter as tk
@@ -1732,8 +1733,35 @@ class App:
 
         btns = tk.Frame(w, bg='#ffffff')
         btns.pack(pady=(0, 14))
-        ttk.Button(btns, text='刷新二维码', command=self._face_refresh).pack(side='left', padx=6)
-        ttk.Button(btns, text='跳过这个课件', command=self._face_skip).pack(side='left', padx=6)
+        ttk.Button(btns, text='复制二维码', command=self._face_copy).pack(side='left', padx=4)
+        ttk.Button(btns, text='刷新二维码', command=self._face_refresh).pack(side='left', padx=4)
+        ttk.Button(btns, text='跳过这个课件', command=self._face_skip).pack(side='left', padx=4)
+
+    def _face_copy(self):
+        """把二维码原图（1000x1000）放进剪贴板，可直接 Ctrl+V 粘贴发送"""
+        path = os.path.join(DATA_DIR, 'face_qr.png')
+        if not os.path.exists(path):
+            self.face_status.configure(text='还没有二维码，等一下再试')
+            return
+        try:
+            ps = (
+                'Add-Type -AssemblyName System.Windows.Forms;'
+                'Add-Type -AssemblyName System.Drawing;'
+                '$p = "%s";'
+                '$img = [System.Drawing.Image]::FromFile($p);'
+                '[System.Windows.Forms.Clipboard]::SetImage($img);'
+                '$img.Dispose();'
+                'if ([System.Windows.Forms.Clipboard]::ContainsImage()) { "OK" } else { "FAIL" }'
+            ) % path.replace(os.sep, '/')
+            r = subprocess.run(['powershell', '-STA', '-NoProfile', '-Command', ps],
+                               capture_output=True, text=True, timeout=25)
+            if 'OK' in (r.stdout or ''):
+                self.face_status.configure(text='✓ 二维码已复制，Ctrl+V 直接粘贴发送')
+            else:
+                self.face_status.configure(
+                    text='复制失败：%s' % ((r.stdout or r.stderr or '').strip()[:60] or '未知'))
+        except Exception as e:
+            self.face_status.configure(text='复制失败：%s' % str(e)[:60])
 
     def _face_refresh(self):
         if self.engine:
