@@ -37,6 +37,7 @@ from ctypes import wintypes
 import tkinter as tk
 from tkinter import ttk, messagebox
 
+QR_TTL = 300          # 人脸二维码有效期（秒），到期自动换新
 APP_NAME = '华医自动学习'
 BASE = 'https://xxzpx.91huayi.com'
 HOME = BASE + '/exercise/ExerciseHome/index'
@@ -1116,6 +1117,7 @@ class Engine:
         t0 = time.time()
         qr_id = ''
         last_qr = 0
+        expire_at = 0
         last_page = 0
         scanned = False
         quick = 0
@@ -1126,17 +1128,21 @@ class Engine:
                 self._face_cb('hide', {})
                 return False
 
-            if not qr_id or self.face_refresh or (time.time() - last_qr > 240):
+            if not qr_id or self.face_refresh or (time.time() > expire_at):
+                if qr_id and not self.face_refresh:
+                    self.emit('  二维码到期，自动换新码', 'warn')
+                    beep('new')
                 self.face_refresh = False
                 seq += 1
                 qr_id, img = create_face_qr(self.driver, uid, cid)
                 last_qr = time.time()
+                expire_at = last_qr + QR_TTL
                 scanned = False
                 quick = 0
                 if img:
                     self._face_cb('show', {'img': img, 'name': name,
                                            'progress': self.face_progress})
-                    self._face_cb('status', {'text': '等待手机扫码… 0s'})
+                    self._face_cb('status', {'text': '等待手机扫码… 0s（%d 秒后自动换码）' % QR_TTL})
                     beep('new')
                     self.emit('  二维码 #%d 已生成（%s）' %
                               (seq, datetime.datetime.now().strftime('%H:%M:%S')))
@@ -1185,7 +1191,10 @@ class Engine:
                 continue
 
             if not scanned:
-                self._face_cb('status', {'text': '等待手机扫码… %ds' % int(time.time() - t0)})
+                left = max(0, int(expire_at - time.time()))
+                self._face_cb('status', {
+                    'text': '等待手机扫码… %ds（%ds 后自动换码）'
+                            % (int(time.time() - t0), left)})
 
         self._face_cb('hide', {})
         self.emit('  等满 10 分钟没收到扫码结果，跳过这个课件', 'warn')
