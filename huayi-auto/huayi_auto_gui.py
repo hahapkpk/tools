@@ -978,6 +978,16 @@ class Engine:
             except Exception:
                 pass
 
+    def _face_confirm(self, cid):
+        """重新加载播放页，看人脸是否真的过了"""
+        try:
+            self.driver.get(PLAY + cid)
+            time.sleep(1.8)
+        except Exception:
+            return False
+        info = self._page_info() or {}
+        return bool(info.get('logid')) and info.get('face') != '1'
+
     def _wait_face_scan(self, cw):
         """在程序窗口里显示二维码，等手机扫码；不弹浏览器"""
         name = cw.get('Courseware_Name', '')
@@ -990,7 +1000,11 @@ class Engine:
         t0 = time.time()
         qr_id = ''
         last_qr = 0
-        while time.time() - t0 < 360:
+        last_page = 0
+        scanned = False
+        quick = 0
+        seq = 0
+        while time.time() - t0 < 600:
             if self.stop_flag or self.face_skip:
                 self.face_skip = False   # 「跳过」只对当前课件生效
                 self._face_cb('hide', {})
@@ -998,11 +1012,16 @@ class Engine:
 
             if not qr_id or self.face_refresh or (time.time() - last_qr > 240):
                 self.face_refresh = False
+                seq += 1
                 qr_id, img = create_face_qr(self.driver, uid, cid)
                 last_qr = time.time()
+                scanned = False
+                quick = 0
                 if img:
                     self._face_cb('show', {'img': img, 'name': name})
-                    self._face_cb('status', {'text': '等待手机扫码…'})
+                    self._face_cb('status', {'text': '等待手机扫码… 0s'})
+                    self.emit('  二维码 #%d 已生成（%s）' %
+                              (seq, datetime.datetime.now().strftime('%H:%M:%S')))
                 else:
                     self.emit('  二维码获取失败，3 秒后重试', 'warn')
                     time.sleep(3)
@@ -1011,22 +1030,46 @@ class Engine:
             time.sleep(2)
             res = poll_face_qr(self.driver, qr_id, uid, cid)
             st = res.get('state')
-            changed = (st not in (0, '0', None)) or bool(res.get('data')) or bool(res.get('msg'))
-            if changed:
-                self.emit('  扫码返回：%s' % json.dumps(res, ensure_ascii=False)[:100])
-                self._face_cb('status', {'text': '已扫码，正在确认…'})
-                try:
-                    self.driver.get(PLAY + cid)
-                    time.sleep(2)
-                except Exception:
-                    pass
-                info2 = self._page_info() or {}
-                if info2.get('logid') and info2.get('face') != '1':
+            if st in (3, '3'):
+                self.emit('  二维码已失效，自动刷新', 'warn')
+                qr_id = ''
+                continue
+            if (st not in (0, '0', None)) and not scanned:
+                scanned = True
+                self.emit('  扫码已收到：%s' % json.dumps(res, ensure_ascii=False)[:140])
+                self._face_cb('status', {'text': '已扫码，等待手机端验证…'})
+
+            # 扫到后快速确认 4 次（约 20 秒）；平时每 30 秒兜底确认一次
+            need_check = (scanned and quick < 4) or (time.time() - last_page > 30)
+            if need_check:
+                if scanned:
+                    quick += 1
+                    time.sleep(2.5)
+                last_page = time.time()
+                if self._face_confirm(cid):
                     self._face_cb('hide', {})
                     self.emit('  ✓ 人脸识别通过', 'ok')
                     return True
-                qr_id = ''   # 没通过，重新取码
+                if scanned and quick < 4:
+                    self._face_cb('status', {'text': '已扫码，确认中… %d/4' % quick})
+                    continue
+
+            if scanned and quick >= 4:
+                self.emit('  扫的可能是旧二维码（上一个课件的），点「刷新二维码」重新扫', 'warn')
+                self._face_cb('status', {'text': '没通过，点「刷新二维码」重试'})
+                while not (self.stop_flag or self.face_skip or self.face_refresh):
+                    time.sleep(0.5)
+                if self.face_skip:
+                    self.face_skip = False
+                    self._face_cb('hide', {})
+                    return False
+                continue
+
+            if not scanned:
+                self._face_cb('status', {'text': '等待手机扫码… %ds' % int(time.time() - t0)})
+
         self._face_cb('hide', {})
+        self.emit('  等满 10 分钟没收到扫码结果，跳过这个课件', 'warn')
         return False
 
     def _do_homework(self, cid):
@@ -1707,6 +1750,7 @@ class App:
         w.resizable(False, False)
         w.protocol('WM_DELETE_WINDOW', lambda: None)
         self.face_win = w
+        self.face_name = ''
 
         tk.Label(w, text='人脸识别', bg='#ffffff', fg='#111318',
                  font=('Microsoft YaHei UI', 13, 'bold')).pack(anchor='w', padx=18, pady=(14, 2))
@@ -1737,12 +1781,38 @@ class App:
         ttk.Button(btns, text='刷新二维码', command=self._face_refresh).pack(side='left', padx=4)
         ttk.Button(btns, text='跳过这个课件', command=self._face_skip).pack(side='left', padx=4)
 
+    def _labeled_qr(self, name):
+        """把课件名和时间印在二维码上方，避免发错/扫错"""
+        try:
+            from PIL import Image, ImageDraw, ImageFont
+            src = os.path.join(DATA_DIR, 'face_qr.png')
+            qr = Image.open(src).convert('RGB').resize((720, 720), Image.NEAREST)
+            title = '《%s》' % (name or '')
+            if len(title) > 26:
+                title = title[:25] + '…》'
+            sub = '华医网人脸识别  ' + datetime.datetime.now().strftime('%m-%d %H:%M:%S')
+            W, TOP, BOT = 800, 104, 74
+            canvas = Image.new('RGB', (W, 720 + TOP + BOT), 'white')
+            canvas.paste(qr, ((W - 720) // 2, TOP))
+            d = ImageDraw.Draw(canvas)
+            f1 = ImageFont.truetype('C:/Windows/Fonts/msyh.ttc', 30)
+            f2 = ImageFont.truetype('C:/Windows/Fonts/msyh.ttc', 20)
+            for text, font, y, color in [(title, f1, 26, (20, 24, 34)), (sub, f2, 70, (120, 128, 144))]:
+                bb = d.textbbox((0, 0), text, font=font)
+                d.text(((W - (bb[2] - bb[0])) // 2, y), text, font=font, fill=color)
+            out = os.path.join(DATA_DIR, 'face_qr_labeled.png')
+            canvas.save(out)
+            return out
+        except Exception:
+            return os.path.join(DATA_DIR, 'face_qr.png')
+
     def _face_copy(self):
-        """把二维码原图（1000x1000）放进剪贴板，可直接 Ctrl+V 粘贴发送"""
+        """把带课件名的二维码图放进剪贴板，可直接 Ctrl+V 粘贴发送"""
         path = os.path.join(DATA_DIR, 'face_qr.png')
         if not os.path.exists(path):
             self.face_status.configure(text='还没有二维码，等一下再试')
             return
+        path = self._labeled_qr(getattr(self, 'face_name', ''))
         try:
             ps = (
                 'Add-Type -AssemblyName System.Windows.Forms;'
@@ -1776,7 +1846,8 @@ class App:
     def _apply_face(self, action, payload):
         if action == 'show':
             self._build_face_win()
-            self.face_title.configure(text='《%s》需要人脸识别' % payload.get('name', ''))
+            self.face_name = payload.get('name', '')
+            self.face_title.configure(text='《%s》需要人脸识别' % self.face_name)
             self._set_face_img(payload.get('img') or '')
             self.face_win.deiconify()
             self.face_win.lift()
