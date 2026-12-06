@@ -106,6 +106,21 @@ def save_daily(sec):
 
 
 # ────────────────────────────── 浏览器驱动 ──────────────────────────────
+def kill_stale_chrome():
+    """清掉上次残留的、用我们这个 profile 的 Chrome（否则新实例起不来）"""
+    try:
+        import subprocess
+        subprocess.run(
+            ['powershell', '-NoProfile', '-Command',
+             "Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" | "
+             "Where-Object { $_.CommandLine -like '*HuayiAuto*' } | "
+             "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"],
+            capture_output=True, timeout=25)
+        time.sleep(2)
+    except Exception:
+        pass
+
+
 def make_driver(headless=True):
     from selenium import webdriver
     from selenium.webdriver.chrome.options import Options
@@ -134,6 +149,8 @@ def make_driver(headless=True):
             break
         except Exception as e:
             last = e
+            if attempt == 0:
+                kill_stale_chrome()
             time.sleep(2.5)
     if d is None:
         raise last
@@ -718,6 +735,59 @@ class Engine:
                 if not self._sleep(3):
                     break
 
+    # ---- 批量扫码（只解锁，不学习）----
+    def scan_batch(self, limit=10):
+        if not self.ext_driver and not BROWSER_LOCK.acquire(timeout=90):
+            self.emit('浏览器被占用（登录/刷新还没结束），请稍后再试', 'err')
+            return
+        try:
+            self._scan_batch_inner(limit)
+        finally:
+            self._close()
+            if not self.ext_driver:
+                BROWSER_LOCK.release()
+
+    def _scan_batch_inner(self, limit=10):
+        self.headless = bool(self.cfg.get('headless'))
+        if not self.driver:
+            self.emit('启动浏览器（%s）…' % ('无头后台' if self.headless else '可见窗口'))
+            self.driver = make_driver(headless=self.headless)
+            if not self._ensure_login():
+                self.emit('未登录，无法扫码', 'err')
+                return
+        plan = self.cfg.get('plan_id')
+        self._load_list(plan)
+        pending = [c for c in self.list if int(c.get('Learning_state', -1)) != 1][:limit]
+        if not pending:
+            self.emit('没有待学课件', 'warn')
+            return
+        self.emit('=== 批量扫码：%d 个课件（只解锁，不学习）===' % len(pending))
+        done = 0
+        for cw in pending:
+            if self.stop_flag:
+                break
+            cid = cw['LearningPlan_Courseware_Id']
+            name = cw.get('Courseware_Name', '')
+            self.emit('▶ 《%s》' % name)
+            self._state(cur=name)
+            try:
+                self.driver.get(PLAY + cid)
+                time.sleep(2)
+            except Exception as e:
+                self.emit('  打开失败：%s' % str(e)[:80], 'err')
+                continue
+            info = self._page_info() or {}
+            if info.get('face') != '1' and info.get('logid'):
+                done += 1
+                self.emit('  ✓ 之前已解锁（%d/%d）' % (done, len(pending)), 'ok')
+                continue
+            if self._wait_face_scan(cw):
+                done += 1
+                self.emit('  ✓ 已解锁（%d/%d）' % (done, len(pending)), 'ok')
+            else:
+                self.emit('  ⏭ 未扫码，跳过', 'warn')
+        self.emit('=== 批量扫码结束：%d/%d 个已解锁 ===' % (done, len(pending)), 'ok')
+
     # ---- 数据 ----
     def _load_plans(self):
         import re
@@ -921,6 +991,7 @@ class Engine:
         last_qr = 0
         while time.time() - t0 < 360:
             if self.stop_flag or self.face_skip:
+                self.face_skip = False   # 「跳过」只对当前课件生效
                 self._face_cb('hide', {})
                 return False
 
@@ -1187,7 +1258,7 @@ class App:
 
         ttk.Label(box, text='倍速', style='Card.TLabel').grid(row=0, column=0, sticky='e', padx=(0, 4))
         cb = ttk.Combobox(box, textvariable=self.var_speed, state='readonly', width=5,
-                          values=['1', '1.5', '2', '3', '5'])
+                          values=['1', '1.5', '2', '3', '5', '8', '10', '15', '20'])
         cb.grid(row=0, column=1, sticky='w', padx=(0, 16))
         num(box, '每日上限(视频分钟)', self.var_daily, 6, 0, 2)
         num(box, '单轮课件数', self.var_maxrun, 5, 0, 4)
@@ -1231,6 +1302,8 @@ class App:
                                    font=('Microsoft YaHei UI', 9, 'bold'),
                                    padx=16, pady=5, cursor='hand2')
         self.btn_start.pack(side='left', padx=(8, 0))
+        self.btn_scan = ttk.Button(bar, text='批量扫码', command=self._scan_batch)
+        self.btn_scan.pack(side='left', padx=(8, 0))
         self.btn_pause = ttk.Button(bar, text='暂停', command=self._pause, state='disabled')
         self.btn_pause.pack(side='left', padx=8)
         self.btn_stop = ttk.Button(bar, text='停止', command=self._stop, state='disabled')
@@ -1567,8 +1640,34 @@ class App:
         self.btn_acct_switch.configure(state='disabled')
         self.btn_captcha.configure(state='disabled')
         self.btn_refresh.configure(state='disabled')
+        self.btn_scan.configure(state='disabled')
         self.worker = threading.Thread(target=self._engine_thread, daemon=True)
         self.worker.start()
+
+    def _scan_batch(self):
+        if self.worker and self.worker.is_alive():
+            return
+        self._save_cfg()
+        if not self.cfg.get('plan_id'):
+            messagebox.showwarning(APP_NAME, '请先「刷新列表」并选择学习计划')
+            return
+        self.engine = Engine(self.cfg, self._log, self._on_state,
+                             driver=self.driver, on_face=self._on_face)
+        self.btn_start.configure(state='disabled')
+        self.btn_scan.configure(state='disabled')
+        self.btn_refresh.configure(state='disabled')
+        self.btn_acct_login.configure(state='disabled')
+        self.btn_stop.configure(state='normal')
+        self.worker = threading.Thread(target=self._scan_thread, daemon=True)
+        self.worker.start()
+
+    def _scan_thread(self):
+        try:
+            self.engine.scan_batch(int(self.cfg.get('max_per_run') or 10))
+        except Exception as e:
+            self._log('批量扫码异常：%s' % str(e).split(chr(10))[0][:120], 'err')
+        finally:
+            self.ui(self._on_finish)
 
     def _engine_thread(self):
         try:
@@ -1579,6 +1678,7 @@ class App:
     def _on_finish(self):
         self._apply_face('hide', {})
         self.btn_start.configure(state='normal')
+        self.btn_scan.configure(state='normal')
         self.btn_stop.configure(state='disabled')
         self.btn_pause.configure(state='disabled', text='暂停')
         self.btn_acct_login.configure(state='normal')
