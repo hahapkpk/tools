@@ -29,6 +29,7 @@ import traceback
 import datetime
 import webbrowser
 import ctypes
+import socket
 from ctypes import wintypes
 
 import tkinter as tk
@@ -38,6 +39,7 @@ APP_NAME = '华医自动学习'
 BASE = 'https://xxzpx.91huayi.com'
 HOME = BASE + '/exercise/ExerciseHome/index'
 PLAY = BASE + '/exercise/ExerciseCourse/BJYCoursePlay?courseware_id='
+ENTRY = BASE + '/exercise/ExerciseHome/ProjectList'   # 登录后的落地页，不触发 SSO 重跳
 LOGIN_PAGE = BASE + '/exercise/ExerciseHome/index'
 
 # 同一个 chrome profile 只能被一个实例占用：登录 / 刷新 / 刷课 必须排队
@@ -364,6 +366,96 @@ def submit_password_login(driver, user, pwd, code):
         return {'state': 0, 'msg': '登录接口返回异常：%s' % (raw or '')[:120]}
 
 
+def wait_left_login(driver, timeout=12):
+    """等 SSO 那几跳走完：只要还停在 VerifySSOCode/ExerciseLogin 就算没登进去"""
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        try:
+            u = driver.current_url or ''
+        except Exception:
+            u = ''
+        if u and ('VerifySSOCode' not in u) and ('ExerciseLogin' not in u):
+            return True
+        time.sleep(0.8)
+    return False
+
+
+JS_PROJECTS = """
+var out = [];
+document.querySelectorAll('[onclick]').forEach(function (e) {
+  var oc = e.getAttribute('onclick') || '';
+  var i = oc.indexOf('StartStudy(');
+  if (i < 0) return;
+  var k = oc.indexOf(String.fromCharCode(39), i);
+  var k2 = oc.indexOf(String.fromCharCode(39), k + 1);
+  if (k < 0 || k2 < 0) return;
+  var pid = oc.slice(k + 1, k2);
+  if (pid.length !== 36) return;
+  var box = e.closest('.cent_box, .con_lis, li, .cent') || e.parentElement;
+  var name = box ? (box.innerText || '').split(String.fromCharCode(10))[0].trim() : '';
+  out.push({ pid: pid, name: name });
+});
+var seen = {};
+return JSON.stringify(out.filter(function (o) { return !seen[o.pid] && (seen[o.pid] = 1); }));
+"""
+
+
+def find_projects(driver):
+    try:
+        return json.loads(driver.execute_script(JS_PROJECTS) or '[]')
+    except Exception:
+        return []
+
+
+def enter_project(driver, prefer='', project_id=''):
+    """密码登录后必须走 ProjectEnter 才算进入学习区，否则首页会被 SSO 弹回登录页"""
+    pid = project_id or ''
+    if not pid:
+        try:
+            driver.get(ENTRY)
+            time.sleep(2.5)
+            wait_left_login(driver, 6)
+        except Exception:
+            return False
+        projs = find_projects(driver)
+        if not projs:
+            time.sleep(2)
+            projs = find_projects(driver)
+        if not projs:
+            return False
+        pick = None
+        if prefer:
+            for x in projs:
+                if prefer in (x.get('name') or ''):
+                    pick = x
+                    break
+        pid = (pick or projs[0])['pid']
+    try:
+        driver.get(BASE + '/exercise/ExerciseHome/ProjectEnter?menu=0&projectId=' + pid + '&device_id=')
+        time.sleep(3)
+        return 'ExerciseHome/index' in (driver.current_url or '')
+    except Exception:
+        return False
+
+
+def finish_login(driver, data_url='', prefer=''):
+    """登录成功后必须走 data 里的 SSO 地址，会话是在那一跳建起来的"""
+    if data_url:
+        try:
+            driver.get(data_url)
+        except Exception:
+            pass
+    if not wait_left_login(driver, 15):
+        try:
+            driver.get(ENTRY)
+        except Exception:
+            pass
+        wait_left_login(driver, 8)
+    # 关键一步：进项目学习区，否则首页会被 SSO 弹回登录页
+    enter_project(driver, prefer=prefer)
+    return page_user_name(driver)
+
+
 def page_user_name(driver):
     try:
         return driver.execute_script(
@@ -375,8 +467,9 @@ def page_user_name(driver):
 
 # ────────────────────────────── 引擎 ──────────────────────────────
 class Engine:
-    def __init__(self, cfg, emit, on_state):
+    def __init__(self, cfg, emit, on_state, driver=None):
         self.cfg = dict(cfg)
+        self.ext_driver = driver
         self.emit = emit          # emit(text, kind)
         self.on_state = on_state  # on_state(dict)
         self.driver = None
@@ -419,7 +512,7 @@ class Engine:
 
     # ---- 启动 ----
     def run(self):
-        if not BROWSER_LOCK.acquire(timeout=90):
+        if not self.ext_driver and not BROWSER_LOCK.acquire(timeout=90):
             self.emit('浏览器被占用（登录/刷新还没结束），请稍后再试', 'err')
             self._state(running=False, phase='idle', cur='')
             return
@@ -430,12 +523,16 @@ class Engine:
             self.emit('运行异常：%s' % msg[:160], 'err')
         finally:
             self._close()
-            BROWSER_LOCK.release()
+            if not self.ext_driver:
+                BROWSER_LOCK.release()
             self._state(running=False, phase='idle', cur='')
             self.emit('=== 结束（本轮完成 %d 个，跳过需人脸 %d 个，今日累计 %.1f 分钟）==='
                       % (self.run_done, self.skipped_face, self.daily_sec / 60), 'ok')
 
     def _close(self):
+        if self.ext_driver:
+            self.driver = None
+            return
         if self.driver:
             try:
                 self.driver.quit()
@@ -445,9 +542,10 @@ class Engine:
 
     def _ensure_login(self):
         """登录状态检查；失败就用保存的 cookie 恢复；再失败就打开窗口让用户登录"""
-        self.driver.get(HOME)
-        time.sleep(1.5)
+        self.driver.get(ENTRY)
+        wait_left_login(self.driver, 8)
         if not is_login_page(self.driver):
+            enter_project(self.driver, prefer=self.cfg.get('pkg_name') or '')
             dump_cookies(self.driver)
             return True
 
@@ -460,7 +558,7 @@ class Engine:
         n = restore_cookies(self.driver)
         if n:
             self.driver.get(HOME)
-            time.sleep(2.5)
+            wait_left_login(self.driver, 10)
             if not is_login_page(self.driver):
                 dump_cookies(self.driver)
                 self.emit('已用上次保存的登录状态恢复会话（%d 条 cookie）' % n, 'ok')
@@ -472,7 +570,7 @@ class Engine:
             self.emit('登录已失效，打开浏览器窗口…')
             self.driver = make_driver(headless=False)
             self.driver.get(HOME)
-            time.sleep(1.5)
+            wait_left_login(self.driver, 8)
             if not is_login_page(self.driver):
                 dump_cookies(self.driver)
                 return True
@@ -500,8 +598,12 @@ class Engine:
         self.headless = bool(self.cfg.get('headless')) and bool(self.cfg.get('skip_face'))
 
         self._state(phase='boot')
-        self.emit('启动浏览器（%s）…' % ('无头后台' if self.headless else '可见窗口'))
-        self.driver = make_driver(headless=self.headless)
+        if self.ext_driver:
+            self.driver = self.ext_driver
+            self.emit('使用已登录的浏览器会话')
+        else:
+            self.emit('启动浏览器（%s）…' % ('无头后台' if self.headless else '可见窗口'))
+            self.driver = make_driver(headless=self.headless)
 
         if not self._ensure_login():
             if self.headless:
@@ -859,6 +961,7 @@ class App:
     def __init__(self, root):
         self.root = root
         self.q = queue.Queue()
+        self._uiq = queue.Queue()
         self.engine = None
         self.worker = None
         self.cfg = load_json(CFG_PATH, DEFAULTS)
@@ -869,7 +972,7 @@ class App:
         self.done = 0
         self.total = 0
         self.acct = load_account()
-        self.login_driver = None
+        self.driver = None
         self._login_lock_held = False
         self._captcha_img = None
         self.user_name = ''
@@ -878,9 +981,17 @@ class App:
         root.title('%s v1.1' % APP_NAME)
         root.geometry('790x900')
         root.minsize(740, 720)
+        root.protocol('WM_DELETE_WINDOW', self._on_close)
         self._style()
         self._build()
         self._tick()
+
+    def _on_close(self):
+        try:
+            self._close_login_driver()
+        except Exception:
+            pass
+        self.root.destroy()
 
     def _style(self):
         s = ttk.Style()
@@ -1108,12 +1219,12 @@ class App:
         self.ent_pwd.configure(show='' if self.var_showpwd.get() else '●')
 
     def _close_login_driver(self):
-        if self.login_driver:
+        if self.driver:
             try:
-                self.login_driver.quit()
+                self.driver.quit()
             except Exception:
                 pass
-            self.login_driver = None
+            self.driver = None
         if self._login_lock_held:
             self._login_lock_held = False
             try:
@@ -1126,7 +1237,7 @@ class App:
 
     def _acct_browser(self):
         """扫码/浏览器登录（老办法，微信扫码用这个）"""
-        if self.login_driver:
+        if self.driver:
             self._close_login_driver()
         self.btn_acct_qr.configure(state='disabled')
         self._log('打开浏览器窗口，请完成登录…')
@@ -1145,23 +1256,29 @@ class App:
 
     def _captcha_worker(self):
         try:
-            if self.login_driver is None:
-                if not BROWSER_LOCK.acquire(timeout=8):
-                    self._log('浏览器正忙，稍后再试', 'warn')
+            if self.driver is None:
+                if BROWSER_LOCK.locked():
+                    self._log('等浏览器空闲（正在刷新列表）…')
+                if not BROWSER_LOCK.acquire(timeout=90):
+                    self._log('浏览器被占用太久，稍后再点「换一张」', 'warn')
                     return
                 self._login_lock_held = True
-                self.login_driver = make_driver(headless=True)
-                open_login_page(self.login_driver, clear=True)
+                self.driver = make_driver(headless=True)
+                open_login_page(self.driver, clear=True)
             path = os.path.join(DATA_DIR, 'captcha.png')
-            if fetch_captcha(self.login_driver, path):
-                self.root.after(0, lambda: self._show_captcha(path))
-                self._log('验证码已刷新，照图输入后点「登录」')
+            if fetch_captcha(self.driver, path):
+                try:
+                    sz = os.path.getsize(path)
+                except Exception:
+                    sz = -1
+                self._log('验证码已刷新（%s, %d 字节）' % (path, sz))
+                self.ui(self._show_captcha, path)
             else:
                 self._log('验证码获取失败，再点一次「换一张」', 'err')
         except Exception as e:
             self._log('验证码异常：%s' % str(e).split('\n')[0][:120], 'err')
         finally:
-            self.root.after(0, lambda: self.btn_captcha.configure(state='normal'))
+            self.ui(lambda: self.btn_captcha.configure(state='normal'))
 
     def _show_captcha(self, path):
         try:
@@ -1178,7 +1295,7 @@ class App:
         if not user or not pwd:
             messagebox.showwarning(APP_NAME, '请填写账号和密码')
             return
-        if self.login_driver is None:
+        if self.driver is None:
             self._log('先取一张验证码…', 'warn')
             self._acct_captcha()
             return
@@ -1191,38 +1308,33 @@ class App:
 
     def _login_worker(self, user, pwd, code, remember=True):
         try:
-            res = submit_password_login(self.login_driver, user, pwd, code)
+            res = submit_password_login(self.driver, user, pwd, code)
             state = res.get('state')
             result = res.get('result')
             data = res.get('data')
             # 平台约定：state=1 且 result!=7 且 data 有跳转地址才算成功
             ok = (state == 1) and (result != 7) and bool(data)
             if ok:
-                # 登录成功：落地 cookie + 记住密码
-                try:
-                    self.login_driver.get(HOME)
-                    time.sleep(1.5)
-                except Exception:
-                    pass
-                dump_cookies(self.login_driver)
+                # 登录成功：先走 SSO 的 data 地址把会话建起来
+                prefer = (self.cfg.get('pkg_name') or '')
+                name = finish_login(self.driver, data or '', prefer=prefer)
+                dump_cookies(self.driver)
                 save_account(user, pwd, remember)
-                name = page_user_name(self.login_driver)
-                self._close_login_driver()
-                self.root.after(0, lambda: self._on_login_ok(name))
+                self.ui(self._on_login_ok, name)
             else:
                 msg = res.get('msg') or '账号或密码/验证码不正确'
                 self._log('登录失败：%s' % msg, 'err')
                 path = os.path.join(DATA_DIR, 'captcha.png')
                 try:
-                    if fetch_captcha(self.login_driver, path):
-                        self.root.after(0, lambda: self._show_captcha(path))
+                    if fetch_captcha(self.driver, path):
+                        self.ui(self._show_captcha, path)
                 except Exception:
                     pass
-                self.root.after(0, lambda: self.var_code.set(''))
+                self.ui(lambda: self.var_code.set(''))
         except Exception as e:
             self._log('登录异常：%s' % str(e).split('\n')[0][:120], 'err')
         finally:
-            self.root.after(0, lambda: self.btn_acct_login.configure(state='normal'))
+            self.ui(lambda: self.btn_acct_login.configure(state='normal'))
 
     def _on_login_ok(self, name):
         self.logged_in = True
@@ -1266,28 +1378,40 @@ class App:
         threading.Thread(target=self._refresh_worker, daemon=True).start()
 
     def _refresh_worker(self):
+        own = self.driver is None          # 没有现成会话才自己开浏览器
         d = None
-        if not BROWSER_LOCK.acquire(timeout=8):
-            self._log('浏览器正忙（登录窗口还开着？），先关掉再刷新', 'warn')
+        if own and not BROWSER_LOCK.acquire(timeout=8):
+            self._log('浏览器正忙，稍后再刷新', 'warn')
             return
         try:
-            d = make_driver(headless=True)
-            d.get(HOME)
-            time.sleep(1.5)
-            if is_login_page(d):
+            if own:
+                d = make_driver(headless=True)
+            else:
+                d = self.driver
+
+            d.get(ENTRY)
+            wait_left_login(d, 8)
+            if is_login_page(d) and own:
+                # 自建浏览器：试试用上次保存的 cookie 恢复
                 try:
                     d.get(BASE + '/areas/exercise/images/bx.png')
                     time.sleep(0.4)
                 except Exception:
                     pass
                 restore_cookies(d)
-                d.get(HOME)
-                time.sleep(1.5)
+                d.get(ENTRY)
+                wait_left_login(d, 10)
+
             if is_login_page(d):
                 self._log('未登录：请在「账号」区填账号密码登录，或点「扫码登录」', 'err')
-                self.root.after(0, lambda: self._set_acct_state('● 未登录'))
-                self.root.after(0, lambda: setattr(self, 'logged_in', False))
+                self.ui(lambda: self._set_acct_state('● 未登录'))
+                self.ui(lambda: setattr(self, 'logged_in', False))
                 return
+
+            # 进项目学习区（密码登录后必须这一步）
+            if 'ExerciseHome/index' not in (d.current_url or ''):
+                ok = enter_project(d, prefer=self.cfg.get('pkg_name') or '')
+                self._log('进入项目学习区：%s（%s）' % ('成功' if ok else '失败', (d.current_url or '')[:60]))
             dump_cookies(d)
             import re
             raw = d.execute_async_script(JS_FETCH, '/exercise/ExerciseHome/index', 'GET', None)
@@ -1299,30 +1423,36 @@ class App:
             if plans:
                 info = js_fetch(d, '/exercise/ExerciseCourse/GetPackageInfoById?packageId=' + plans[0]['pkg'])
                 pkg = (info or {}).get('Package_Name', '') if isinstance(info, dict) else ''
+            if not plans:
+                self._log('首页没解析到学习计划，当前页面：%s' % (d.current_url or '')[:80], 'warn')
             self.plans = plans
             uname = page_user_name(d)
-            self.root.after(0, lambda: self._apply_plans(plans, pkg, uname))
+            self.ui(self._apply_plans, plans, pkg, uname)
             if plans:
                 self._refresh_list(d, self.cfg.get('plan_id') or plans[0]['id'])
         except Exception as e:
-            self._log('刷新失败：%s' % str(e).split('\n')[0][:120], 'err')
+            self._log('刷新失败：%s' % str(e).split(chr(10))[0][:120], 'err')
         finally:
-            if d:
-                try:
-                    d.quit()
-                except Exception:
-                    pass
-            BROWSER_LOCK.release()
+            if own:
+                if d:
+                    try:
+                        d.quit()
+                    except Exception:
+                        pass
+                BROWSER_LOCK.release()
 
     def _refresh_list(self, d, plan_id):
         j = js_fetch(d, '/exercise/ExerciseCourse/GetLearnCourseList', 'POST', {
             'learnPlanId': plan_id, 'parentId': '', 'learnState': 2, 'top': 0, 'courseType': 0})
         arr = ((j or {}).get('Data') or {}).get('data') or []
         done = len([c for c in arr if int(c.get('Learning_state', -1)) == 1])
-        self.root.after(0, lambda: self._apply_list(arr, done))
+        self.ui(self._apply_list, arr, done)
 
     def _apply_plans(self, plans, pkg, uname=''):
         self.plans = plans
+        if pkg:
+            self.cfg['pkg_name'] = pkg
+            save_json(CFG_PATH, self.cfg)
         self.lbl_pkg.configure(text='培训包：%s' % (pkg or '未读取'))
         if uname:
             self.logged_in = True
@@ -1354,8 +1484,7 @@ class App:
         if not self.cfg.get('plan_id'):
             messagebox.showwarning(APP_NAME, '请先「刷新列表」并选择学习计划')
             return
-        self._close_login_driver()  # 释放浏览器锁给引擎
-        self.engine = Engine(self.cfg, self._log, self._on_state)
+        self.engine = Engine(self.cfg, self._log, self._on_state, driver=self.driver)
         self.btn_start.configure(state='disabled')
         self.btn_stop.configure(state='normal')
         self.btn_pause.configure(state='normal', text='暂停')
@@ -1371,7 +1500,7 @@ class App:
         try:
             self.engine.run()
         finally:
-            self.root.after(0, self._on_finish)
+            self.ui(self._on_finish)
 
     def _on_finish(self):
         self.btn_start.configure(state='normal')
@@ -1401,7 +1530,7 @@ class App:
             self._log('正在停止…', 'warn')
 
     def _on_state(self, kw):
-        self.root.after(0, lambda: self._apply_state(kw))
+        self.ui(self._apply_state, kw)
 
     def _apply_state(self, kw):
         if 'phase' in kw:
@@ -1422,7 +1551,23 @@ class App:
     def _log(self, text, kind=''):
         self.q.put((text, kind))
 
+    def ui(self, fn, *args):
+        """工作线程改界面只能走这里：Tk 不允许跨线程碰控件"""
+        try:
+            self._uiq.put((fn, args))
+        except Exception:
+            pass
+
     def _tick(self):
+        try:
+            while True:
+                fn, args = self._uiq.get_nowait()
+                try:
+                    fn(*args)
+                except Exception:
+                    pass
+        except queue.Empty:
+            pass
         try:
             while True:
                 text, kind = self.q.get_nowait()
@@ -1436,8 +1581,31 @@ class App:
         self.root.after(150, self._tick)
 
 
+_INSTANCE_SOCK = None
+
+
+def single_instance():
+    """同一个 chrome profile 只能给一个程序用，第二个实例直接挡住"""
+    global _INSTANCE_SOCK
+    sk = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sk.bind(('127.0.0.1', 51888))
+        sk.listen(1)
+        _INSTANCE_SOCK = sk
+        return True
+    except OSError:
+        return False
+
+
 def main():
     ensure_dir()
+    if not single_instance():
+        r = tk.Tk()
+        r.withdraw()
+        messagebox.showinfo(APP_NAME, '程序已经在运行了，看一下任务栏。'
+                                      '（同一个浏览器配置只能给一个实例用）')
+        r.destroy()
+        return
     try:
         import selenium  # noqa
     except ImportError:
