@@ -690,10 +690,15 @@ class Engine:
             return
 
         self.emit('培训包：%s' % (self.pkg or '—'))
+        cur = self.cfg.get('plan_id')
         if self.cfg.get('multi_plan'):
-            plan_ids = [p['id'] for p in self.plans]
+            ids = [p['id'] for p in self.plans]
+            if cur in ids:
+                k = ids.index(cur)          # 从选中的那个计划开始，跑完再绕回开头
+                ids = ids[k:] + ids[:k]
+            plan_ids = ids
         else:
-            plan_ids = [self.cfg.get('plan_id') or self.plans[0]['id']]
+            plan_ids = [cur or self.plans[0]['id']]
 
         for pi, plan_id in enumerate(plan_ids):
             if self.stop_flag:
@@ -1709,6 +1714,9 @@ class App:
         self._acct_browser()
 
     def _refresh(self):
+        if self.worker and self.worker.is_alive():
+            self._log('正在学习/暂停中，刷新会打断当前进度。先点「停止」再刷新', 'warn')
+            return
         self._save_cfg()
         self._close_login_driver()
         self._log('读取培训包与课件列表…')
