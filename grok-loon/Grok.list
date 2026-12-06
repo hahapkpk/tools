@@ -1,0 +1,19 @@
+# Grok / Grok Bot 服务分流（策略组：PROXY）
+# 更新：2026-12-06
+# 说明：只含域名。没有单独的语音 IP 可以写，共享 CDN 地址不能写成 IP-CIDR。
+# 若配置里没有名为 PROXY 的策略组，请改用 Grok.plugin（安装时自选策略组）。
+# 规则订阅改不了 [General] 和 [MitM]。要真实 IP、MITM 排除或语音绕过，用插件。
+# 来源见 README.md。
+
+DOMAIN-SUFFIX,grok.com,PROXY
+DOMAIN-SUFFIX,x.ai,PROXY
+DOMAIN-SUFFIX,grokusercontent.com,PROXY
+DOMAIN-SUFFIX,grokipedia.com,PROXY
+DOMAIN-SUFFIX,spacexsi.com,PROXY
+DOMAIN-SUFFIX,grokbot.com,PROXY
+DOMAIN,grok.x.com,PROXY
+DOMAIN-SUFFIX,cursor.sh,PROXY
+DOMAIN-SUFFIX,cursorvm.com,PROXY
+DOMAIN-SUFFIX,cursor.com,PROXY
+DOMAIN-SUFFIX,cursor-cdn.com,PROXY
+DOMAIN-SUFFIX,cursorapi.com,PROXY

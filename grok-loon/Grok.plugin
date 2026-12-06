@@ -1,0 +1,63 @@
+#!name = Grok 服务分流
+#!desc = 把 Grok（grok.com、x.ai）和 Grok Bot 官方主机交给安装时选择的策略组，并对这些域名使用真实 IP、排除 MITM。不绕过 TUN / HTTP 代理。语音仍断时改用 Grok-WebRTC-Fix.lpx，不要两份同时启用。
+#!author = hahapkpk
+#!homepage = https://github.com/hahapkpk/tools/tree/main/grok-loon
+#!icon = https://grok.com/icon-512x512.png
+#!tag = Grok,xAI,Grok Bot,分流
+#!system = iOS,iPadOS,macOS
+#!date = 2026-12-06
+#!type = normal
+
+# 域名依据与「不写 IP」的原因见同目录 README.md。
+# 本插件只做分流、real-ip 和 MITM 排除。bypass-tun / skip-proxy 会让流量完全不进 Loon，
+# 写在这里会和你选的代理组打架，所以只放在 Grok-WebRTC-Fix.lpx。
+# 插件 [General] 白名单不含 disable-stun、udp-fallback-mode，这两项必须写在主配置，见 README。
+# https://nsloon.com.cn/plugin
+
+[General]
+
+real-ip = grok.com,*.grok.com,x.ai,*.x.ai,grokusercontent.com,*.grokusercontent.com,grokipedia.com,*.grokipedia.com,spacexsi.com,*.spacexsi.com,grokbot.com,*.grokbot.com,grok.x.com,cursor.sh,*.cursor.sh,cursorvm.com,*.cursorvm.com,cursor.com,*.cursor.com,cursor-cdn.com,*.cursor-cdn.com,cursorapi.com,*.cursorapi.com
+
+[Rule]
+
+# Grok 网页、App、控制台。官方要求放行 *.grok.com（含 auth / assets / code / cli-chat-proxy / docs）。
+# https://docs.grok.com/x-subscription/sign-in-domains
+# https://docs.grok.com/build/agents-window/enterprise
+DOMAIN-SUFFIX,grok.com,PROXY
+
+# xAI API、账号、控制台。api / us.api / management-api / accounts / auth / console / media / grok.x.ai 都在此后缀下。
+# 已文档化的语音通道是 wss://api.x.ai/v1/realtime，不是单独的主机名。
+# https://docs.grok.com/developers/rest-api-reference/inference
+# https://docs.grok.com/developers/advanced-api-usage/regions
+# https://docs.grok.com/developers/model-capabilities/audio/speech-to-speech
+DOMAIN-SUFFIX,x.ai,PROXY
+
+# 登录允许列表里的用户内容域，以及与 Grok 共用账号的 Grokipedia。
+# https://docs.grok.com/x-subscription/sign-in-domains
+DOMAIN-SUFFIX,grokusercontent.com,PROXY
+DOMAIN-SUFFIX,grokipedia.com,PROXY
+
+# 当前登录页。官方建议用 *.spacexsi.com，以免漏掉相关认证主机。
+# https://docs.grok.com/x-subscription/sign-in-domains
+DOMAIN-SUFFIX,spacexsi.com,PROXY
+
+# 2026-12-06：grokbot.com 与 www.grokbot.com 返回 308，指向 https://x.ai/bot。
+DOMAIN-SUFFIX,grokbot.com,PROXY
+
+# Grok on X 的入口，随后跳到 x.com/i/grok。只匹配这一个名字，不接管 x.com。
+DOMAIN,grok.x.com,PROXY
+
+# Grok Bot 设备到服务端的官方允许列表。DOMAIN-SUFFIX 匹配任意深度子域，
+# 一条 cursorvm.com 同时覆盖文档里的 *.cursorvm.com 和 *.*.cursorvm.com。
+# 这些后缀也会命中 Cursor 编辑器；官方说明这份列表本来就同时覆盖编辑器。
+# https://docs.grok.com/grok-bot/proxies
+# https://docs.grok.com/grok-bot/deployment
+DOMAIN-SUFFIX,cursor.sh,PROXY
+DOMAIN-SUFFIX,cursorvm.com,PROXY
+DOMAIN-SUFFIX,cursor.com,PROXY
+DOMAIN-SUFFIX,cursor-cdn.com,PROXY
+DOMAIN-SUFFIX,cursorapi.com,PROXY
+
+[MitM]
+
+hostname = -grok.com,-*.grok.com,-x.ai,-*.x.ai,-grokusercontent.com,-*.grokusercontent.com,-grokipedia.com,-*.grokipedia.com,-spacexsi.com,-*.spacexsi.com,-grokbot.com,-*.grokbot.com,-grok.x.com,-cursor.sh,-*.cursor.sh,-cursorvm.com,-*.cursorvm.com,-cursor.com,-*.cursor.com,-cursor-cdn.com,-*.cursor-cdn.com,-cursorapi.com,-*.cursorapi.com
