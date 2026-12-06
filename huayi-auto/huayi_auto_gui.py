@@ -30,6 +30,7 @@ import datetime
 import webbrowser
 import ctypes
 import socket
+import urllib.parse
 from ctypes import wintypes
 
 import tkinter as tk
@@ -456,6 +457,30 @@ def finish_login(driver, data_url='', prefer=''):
     return page_user_name(driver)
 
 
+def create_face_qr(driver, uid, cw):
+    """拿人脸识别二维码：返回 (qrId, data:image/png;base64,...)"""
+    url = ('/Exercise/FaceAuth/CreateFaceAuthQrCode?person_id=%s&unit_no=05'
+           '&learn_courseware_id=%s&face_module=0&_=%d') % (uid, cw, int(time.time() * 1000))
+    raw = js_fetch_raw(driver, url)
+    try:
+        j = json.loads(raw)
+        return j.get('qrId') or '', j.get('qrmap') or ''
+    except Exception:
+        return '', ''
+
+
+def poll_face_qr(driver, qr_id, uid, cw):
+    """轮询扫码结果；未扫时通常返回 {"state":0}"""
+    url = ('/Exercise/FaceAuth/GetQRCodeScanResult?qrcode_id=%s&unit_no=05&user_id=%s'
+           '&exam_id=%s&face_source=0&remark=%s&number=1&log_type=7&exam_source=PC&t=%s') % (
+        qr_id, uid, cw, urllib.parse.quote('PC端课程人脸识别日志'), random.random())
+    raw = js_fetch_raw(driver, url)
+    try:
+        return json.loads(raw)
+    except Exception:
+        return {}
+
+
 def page_user_name(driver):
     try:
         return driver.execute_script(
@@ -467,9 +492,12 @@ def page_user_name(driver):
 
 # ────────────────────────────── 引擎 ──────────────────────────────
 class Engine:
-    def __init__(self, cfg, emit, on_state, driver=None):
+    def __init__(self, cfg, emit, on_state, driver=None, on_face=None):
         self.cfg = dict(cfg)
         self.ext_driver = driver
+        self.on_face = on_face
+        self.face_skip = False
+        self.face_refresh = False
         self.emit = emit          # emit(text, kind)
         self.on_state = on_state  # on_state(dict)
         self.driver = None
@@ -596,7 +624,7 @@ class Engine:
 
     def _run(self):
         # 不跳过人脸 → 必须看得见浏览器，用户才能扫码
-        self.headless = bool(self.cfg.get('headless')) and bool(self.cfg.get('skip_face'))
+        self.headless = bool(self.cfg.get('headless'))
 
         self._state(phase='boot')
         if self.ext_driver:
@@ -735,7 +763,7 @@ class Engine:
             if self.cfg.get('skip_face'):
                 self.emit('  ⏭ 需要人脸识别，按设置跳过', 'warn')
                 return False, 'face'
-            if not self._wait_face_scan(name):
+            if not self._wait_face_scan(cw):
                 self.emit('  ⏭ 人脸未完成，跳过', 'warn')
                 return False, 'face'
             info = self._page_info()
@@ -872,24 +900,61 @@ class Engine:
         except Exception:
             return None
 
-    def _wait_face_scan(self, name):
-        self.emit('  ⚠ 需要人脸识别：请在弹出的浏览器里用手机 APP 扫码（最多等 6 分钟）', 'warn')
+    def _face_cb(self, action, payload):
+        if self.on_face:
+            try:
+                self.on_face(action, payload)
+            except Exception:
+                pass
+
+    def _wait_face_scan(self, cw):
+        """在程序窗口里显示二维码，等手机扫码；不弹浏览器"""
+        name = cw.get('Courseware_Name', '')
+        cid = cw['LearningPlan_Courseware_Id']
+        info = self._page_info() or {}
+        uid = info.get('uid') or ''
+        self.emit('  ⚠ 需要人脸识别：二维码已显示在程序里，用手机 APP 扫一扫', 'warn')
         self._state(phase='face', cur=name)
-        try:
-            self.driver.maximize_window()
-            self.driver.switch_to.window(self.driver.current_window_handle)
-            self.driver.execute_script('window.focus();')
-        except Exception:
-            pass
+
         t0 = time.time()
+        qr_id = ''
+        last_qr = 0
         while time.time() - t0 < 360:
-            if self.stop_flag:
+            if self.stop_flag or self.face_skip:
+                self._face_cb('hide', {})
                 return False
+
+            if not qr_id or self.face_refresh or (time.time() - last_qr > 240):
+                self.face_refresh = False
+                qr_id, img = create_face_qr(self.driver, uid, cid)
+                last_qr = time.time()
+                if img:
+                    self._face_cb('show', {'img': img, 'name': name})
+                    self._face_cb('status', {'text': '等待手机扫码…'})
+                else:
+                    self.emit('  二维码获取失败，3 秒后重试', 'warn')
+                    time.sleep(3)
+                    continue
+
             time.sleep(2)
-            info = self._page_info()
-            if info and info.get('logid'):
-                self.emit('  ✓ 人脸识别通过', 'ok')
-                return True
+            res = poll_face_qr(self.driver, qr_id, uid, cid)
+            st = res.get('state')
+            changed = (st not in (0, '0', None)) or bool(res.get('data')) or bool(res.get('msg'))
+            if changed:
+                self.emit('  扫码返回：%s' % json.dumps(res, ensure_ascii=False)[:100])
+                self._face_cb('status', {'text': '已扫码，正在确认…'})
+                try:
+                    self.driver.get(PLAY + cid)
+                    time.sleep(2)
+                except Exception:
+                    pass
+                info2 = self._page_info() or {}
+                if info2.get('logid') and info2.get('face') != '1':
+                    self._face_cb('hide', {})
+                    self.emit('  ✓ 人脸识别通过', 'ok')
+                    return True
+                qr_id = ''   # 没通过，重新取码
+        self._face_cb('hide', {})
         return False
 
     def _do_homework(self, cid):
@@ -1152,6 +1217,8 @@ class App:
         self.var_headless = tk.BooleanVar(value=bool(self.cfg['headless']))
         ttk.Checkbutton(chk2, text='无头模式（后台运行，不弹浏览器）',
                         variable=self.var_headless).pack(side='left', padx=(16, 0))
+        tk.Label(chk2, text='（人脸二维码直接显示在本程序里）', bg='#ffffff', fg='#8b94a7',
+                 font=('Microsoft YaHei UI', 9)).pack(side='left', padx=(6, 0))
 
         # ── 操作栏 ──
         _f, bar = self._card(pady=(0, 8))
@@ -1195,9 +1262,8 @@ class App:
 
     # ---- 交互 ----
     def _on_skip(self):
-        # 不跳过人脸 → 必须看得见浏览器才能扫码
-        if not self.var_skip.get():
-            self.var_headless.set(False)
+        # 二维码现在直接画在程序窗口里，不再需要可见浏览器
+        pass
 
     def _on_plan(self, _=None):
         idx = self.cb_plan.current()
@@ -1491,7 +1557,8 @@ class App:
         if not self.cfg.get('plan_id'):
             messagebox.showwarning(APP_NAME, '请先「刷新列表」并选择学习计划')
             return
-        self.engine = Engine(self.cfg, self._log, self._on_state, driver=self.driver)
+        self.engine = Engine(self.cfg, self._log, self._on_state,
+                             driver=self.driver, on_face=self._on_face)
         self.btn_start.configure(state='disabled')
         self.btn_stop.configure(state='normal')
         self.btn_pause.configure(state='normal', text='暂停')
@@ -1510,6 +1577,7 @@ class App:
             self.ui(self._on_finish)
 
     def _on_finish(self):
+        self._apply_face('hide', {})
         self.btn_start.configure(state='normal')
         self.btn_stop.configure(state='disabled')
         self.btn_pause.configure(state='disabled', text='暂停')
@@ -1523,6 +1591,93 @@ class App:
             self._log('本轮完成 %d 个，跳过需人脸 %d 个' % (self.engine.run_done, self.engine.skipped_face), 'ok')
             if self.engine.skipped_face and self.engine.run_done == 0:
                 self._log('提示：取消勾选「不扫码」再点开始，扫一次码就能连续学下去', 'warn')
+
+    # ---- 人脸识别窗口 ----
+    def _on_face(self, action, payload):
+        self.ui(self._apply_face, action, payload)
+
+    def _build_face_win(self):
+        if getattr(self, 'face_win', None) and self.face_win.winfo_exists():
+            return
+        w = tk.Toplevel(self.root)
+        w.title('人脸识别')
+        w.configure(bg='#ffffff')
+        w.geometry('420x600')
+        w.resizable(False, False)
+        w.protocol('WM_DELETE_WINDOW', lambda: None)
+        self.face_win = w
+
+        tk.Label(w, text='人脸识别', bg='#ffffff', fg='#111318',
+                 font=('Microsoft YaHei UI', 13, 'bold')).pack(anchor='w', padx=18, pady=(14, 2))
+        self.face_title = tk.Label(w, text='', bg='#ffffff', fg='#6b7484',
+                                   font=('Microsoft YaHei UI', 9), wraplength=380, justify='left')
+        self.face_title.pack(anchor='w', padx=18)
+
+        tip = chr(10).join([
+            '1. 打开手机「掌上华医 / 华医网」APP',
+            '2. 登录后点首页右上角「扫一扫」',
+            '3. 扫描下方二维码完成人脸识别，成功后自动继续',
+        ])
+        tk.Label(w, text=tip, bg='#ffffff', fg='#4a5568', justify='left',
+                 font=('Microsoft YaHei UI', 9)).pack(anchor='w', padx=18, pady=(10, 8))
+
+        box = tk.Frame(w, bg='#ffffff')
+        box.pack(pady=(0, 6))
+        self.face_img_lbl = tk.Label(box, bg='#ffffff', width=300, height=300)
+        self.face_img_lbl.pack()
+
+        self.face_status = tk.Label(w, text='', bg='#ffffff', fg='#2f7cff',
+                                    font=('Microsoft YaHei UI', 10, 'bold'))
+        self.face_status.pack(pady=(4, 10))
+
+        btns = tk.Frame(w, bg='#ffffff')
+        btns.pack(pady=(0, 14))
+        ttk.Button(btns, text='刷新二维码', command=self._face_refresh).pack(side='left', padx=6)
+        ttk.Button(btns, text='跳过这个课件', command=self._face_skip).pack(side='left', padx=6)
+
+    def _face_refresh(self):
+        if self.engine:
+            self.engine.face_refresh = True
+        self.face_status.configure(text='正在刷新二维码…')
+
+    def _face_skip(self):
+        if self.engine:
+            self.engine.face_skip = True
+        self.face_status.configure(text='已跳过')
+
+    def _apply_face(self, action, payload):
+        if action == 'show':
+            self._build_face_win()
+            self.face_title.configure(text='《%s》需要人脸识别' % payload.get('name', ''))
+            self._set_face_img(payload.get('img') or '')
+            self.face_win.deiconify()
+            self.face_win.lift()
+            try:
+                self.face_win.attributes('-topmost', True)
+                self.face_win.after(500, lambda: self.face_win.attributes('-topmost', False))
+            except Exception:
+                pass
+        elif action == 'status':
+            if getattr(self, 'face_win', None) and self.face_win.winfo_exists():
+                self.face_status.configure(text=payload.get('text', ''))
+        elif action == 'hide':
+            if getattr(self, 'face_win', None) and self.face_win.winfo_exists():
+                self.face_win.withdraw()
+
+    def _set_face_img(self, data_url):
+        try:
+            b64 = data_url.split(',', 1)[1]
+            path = os.path.join(DATA_DIR, 'face_qr.png')
+            with open(path, 'wb') as f:
+                f.write(base64.b64decode(b64))
+            img = tk.PhotoImage(file=path)
+            n = max(1, img.width() // 300)
+            if n > 1:
+                img = img.subsample(n)
+            self._face_img = img
+            self.face_img_lbl.configure(image=img, width=img.width(), height=img.height())
+        except Exception as e:
+            self.face_status.configure(text='二维码加载失败：%s' % e)
 
     def _pause(self):
         if not self.engine:
