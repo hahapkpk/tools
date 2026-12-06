@@ -478,6 +478,7 @@ class Engine:
         self.daily_sec = load_daily()
         self.run_done = 0
         self.skipped_face = 0
+        self.face_streak = 0
         self.plans = []
         self.list = []
         self.skip_ids = set()
@@ -661,6 +662,7 @@ class Engine:
 
             if ok:
                 self.run_done += 1
+                self.face_streak = 0
                 self._state(run_done=self.run_done)
                 if self.run_done < self.cfg['max_per_run'] and not self.stop_flag:
                     wait = random.randint(int(self.cfg['break_min']), int(self.cfg['break_max']))
@@ -672,7 +674,12 @@ class Engine:
                     self._sleep(wait)
             elif reason == 'face':
                 self.skipped_face += 1
+                self.face_streak += 1
                 self.skip_ids.add(cw['LearningPlan_Courseware_Id'])
+                if self.face_streak >= 6:
+                    self.emit('⏹ 连续 %d 个课件都要人脸识别，整批被卡住了。'
+                              '取消勾选「不扫码」扫一次码再跑。' % self.face_streak, 'warn')
+                    break
                 if not self._sleep(1):
                     break
             elif reason in ('daily', 'hour'):
