@@ -1,0 +1,7 @@
+#!name = Tailscale Hermes 私有访问
+#!desc = 仅把办公电脑的 Tailscale IPv4 纳入 Loon 隧道；需在主配置添加 Tailscale-Hermes 节点和分流规则。
+#!loon_version = 3.5.4(1016)
+#!type = normal
+
+[General]
+include-tun = 100.122.222.26/32
