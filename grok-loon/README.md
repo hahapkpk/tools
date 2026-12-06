@@ -1,30 +1,27 @@
 # Grok / Grok Bot × Loon 分流规则
 
-给 iPhone / iPad 上 Loon 用的 Grok 与 Grok Bot 分流。订阅后，下面这批官方域名按你选的策略走，并尽量避开 Fake-IP 和 MITM 把语音长连接掐断。
+给 iPhone / iPad 上 Loon 用的 Grok 与 Grok Bot 分流。下面这批官方域名全部交给代理策略组，并对它们使用真实 IP、排除 MITM，避免 Fake-IP 和证书替换把语音长连接掐断。
 
-两份插件不要一起开。`Grok.plugin` 把域名交给你选的策略组；`Grok-WebRTC-Fix.lpx` 把同一批域名改成直连并绕过 TUN / HTTP 代理。同时启用时，同一条流量不能既走代理又直连。
+直连订阅已经撤回。这些主机在中国大陆一般不经过代理就连不上，`grok.com` 直连不可靠。原先的 `Grok-WebRTC-Fix.lpx` 用 DIRECT，再加上 `bypass-tun` 和 `skip-proxy`，会把同一批域名送出代理；`Grok-DIRECT.list` 把规则写成 DIRECT。两份都已删除。若 Loon 里还订着它们，关掉并删掉该订阅，只保留下面的插件。
 
 ## 订阅地址
 
-合并进 `main` 之后使用：
+推荐只订 `Grok.plugin`。合并进 `main` 之后使用：
 
 | 文件 | 用途 | 地址 |
 | --- | --- | --- |
-| `Grok.plugin` | 推荐。安装时为 `PROXY` 选策略组，并带上真实 IP 与 MITM 排除 | `https://raw.githubusercontent.com/hahapkpk/tools/main/grok-loon/Grok.plugin` |
-| `Grok-WebRTC-Fix.lpx` | 语音仍断、且手机能直连这些域名时再用。强制 DIRECT，并绕过 TUN / HTTP 代理 | `https://raw.githubusercontent.com/hahapkpk/tools/main/grok-loon/Grok-WebRTC-Fix.lpx` |
-| `Grok.list` | 仅域名规则，策略写死为 `PROXY` | `https://raw.githubusercontent.com/hahapkpk/tools/main/grok-loon/Grok.list` |
-| `Grok-DIRECT.list` | 仅域名规则，策略写死为 `DIRECT`。不绕过 TUN | `https://raw.githubusercontent.com/hahapkpk/tools/main/grok-loon/Grok-DIRECT.list` |
+| `Grok.plugin` | 推荐。安装时为 `PROXY` 选你的代理策略组，并带上真实 IP 与 MITM 排除 | `https://raw.githubusercontent.com/hahapkpk/tools/main/grok-loon/Grok.plugin` |
+| `Grok.list` | 仅域名规则，策略写死为 `PROXY`。没有真实 IP 和 MITM 排除 | `https://raw.githubusercontent.com/hahapkpk/tools/main/grok-loon/Grok.list` |
 
 ## 安装（插件）
 
-1. 先只装一份。需要代理才能打开 Grok / Grok Bot 时，用 `Grok.plugin`。手机本身就能直连、只是 Loon 把语音掐断时，用 `Grok-WebRTC-Fix.lpx`。
-2. Loon → 配置 → 插件 → 右上角 `+` → 粘贴对应的 raw 地址。
-3. 安装 `Grok.plugin` 时会让你为 `PROXY` 选一个策略组。选你的代理组。只有确认直连可用时才选 `DIRECT`。
-4. 保存并启用。若之前开过另一份，先关掉它。重开 Grok 或 Grok Bot。
+1. Loon → 配置 → 插件 → 右上角 `+` → 粘贴 `Grok.plugin` 的地址。
+2. 安装时会让你为 `PROXY` 选一个策略组。选你的代理组。不要选 `DIRECT`。
+3. 保存并启用。若之前开过直连那份插件或 `Grok-DIRECT.list`，先关掉并删除。重开 Grok 或 Grok Bot。
 
-规则集：Loon → 配置 → 规则 → `+` → 粘贴 `.list` 地址。`.list` 里的 `PROXY` 必须是配置里真实存在的策略组名，否则用插件。`.list` 改不了 `[General]` 和 `[MitM]`，没有真实 IP 和 MITM 排除。
+规则集：Loon → 配置 → 规则 → `+` → 粘贴 `Grok.list` 地址。`.list` 里的 `PROXY` 必须是配置里真实存在的策略组名，否则用插件。`.list` 改不了 `[General]` 和 `[MitM]`。
 
-Loon 的优先级是本地规则高于插件，插件高于订阅规则。本地规则若已经匹配 `grok.com` 或 `x.ai`，要改的是那条本地规则。
+Loon 的优先级是本地规则高于插件，插件高于订阅规则。本地规则若已经匹配 `grok.com` 或 `x.ai`，要改的是那条本地规则，并让它指向代理组。
 
 ## 主配置里必须手写的两项
 
@@ -35,11 +32,11 @@ disable-stun = false
 udp-fallback-mode = DIRECT
 ```
 
-`disable-stun` 在 [Loon 通用配置](https://nsloon.com.cn/general) 里有说明：设为 `true` 会丢掉 STUN 的 UDP，用来防 WebRTC 泄漏真实 IP。很多现成配置默认就是 `true`。语音需要 STUN 时把它改成 `false`。原来没有这一行就补上。
+`disable-stun` 在 [Loon 通用配置](https://nsloon.com.cn/general) 里有说明：设为 `true` 会丢掉 STUN 的 UDP，用来防 WebRTC 泄漏真实 IP。很多现成配置默认就是 `true`。语音需要 STUN 时把它改成 `false`。原来没有这一行就补上。插件写不了这一项。
 
-`udp-fallback-mode` 不在上面这份官方通用配置页里。本仓库的 OpenBot 模块和常见 Loon 配置用它表示：规则选中的节点没有 UDP 时，UDP 改走 DIRECT，而不是丢掉。节点本身支持 UDP 时，这一行不起作用。
+`udp-fallback-mode` 不在上面这份官方通用配置页里，也不在插件白名单里。它不是域名规则，不会把 `grok.com` 或其它 Grok 主机改成直连。本仓库的 OpenBot 模块和常见 Loon 配置用它表示：某一条规则已经选中节点，但该节点没有 UDP 时，这一小段 UDP 改走直连，而不是丢掉。节点本身支持 UDP 时，这一行不起作用。域名该走哪个策略组，仍由本插件的 `PROXY` 规则决定。
 
-还在用 `Grok.plugin`（流量仍要进代理）时，不要把 `Grok-WebRTC-Fix.lpx` 里的 `bypass-tun` / `skip-proxy` 抄进主配置。那两项会让名单里的域名完全不进 Loon，等于直连。代理插件已经带了 `real-ip` 和 MITM 排除。
+不要在主配置里为这些域名添加 `bypass-tun` 或 `skip-proxy`。那两项会让匹配到的主机完全不进 Loon，等于直连，在中国大陆会再次连不上。代理插件已经带了 `real-ip` 和 MITM 排除。
 
 ## 收录的域名
 
@@ -86,7 +83,7 @@ udp-fallback-mode = DIRECT
 
 已文档化的 Grok 语音 API 是 `wss://api.x.ai/v1/realtime`（区域端点为 `us.api.x.ai`），走 443 的 WebSocket，见[语音文档](https://docs.grok.com/developers/model-capabilities/audio/speech-to-speech)。Fake-IP、证书中间人、把响应缓冲到连接结束，都会让这种流断掉。Grok Bot 代理文档对 `*.cursor.sh` 和 `cursorvm.com` 提的也是同一件事：不要 TLS 检查，不要缓冲。
 
-Grok Bot 自己的手机语音没有单独的主机名。手机文档只说语音聊天在电话 App 里可用，并且和桌面端连同一批 Bot；安全文档说 App 把请求发到 Cursor 的服务器。所以语音修复插件只能把上面整批官方主机一起直连，不能只放行一个 TURN 域名。
+Grok Bot 自己的手机语音没有单独的主机名。手机文档只说语音聊天在电话 App 里可用，并且和桌面端连同一批 Bot；安全文档说 App 把请求发到 Cursor 的服务器。因此语音和网页、API 使用同一批域名，全部走你在安装 `Grok.plugin` 时选的代理组。`real-ip` 和 MITM 排除留在插件里，避免 Fake-IP 和证书替换；流量仍然进入 Loon。
 
 下面这些查过，**没有**写进规则：
 
@@ -97,4 +94,4 @@ Grok Bot 自己的手机语音没有单独的主机名。手机文档只说语�
 - `x.com`、`twimg.com` 以及整个 X：`grok.x.com` 跳转之后的 Grok in X 仍走 X 自己的域名。域名规则分不出「这条 x.com 请求是不是 Grok」。需要和 Grok 同一出口时，把现有的 X 策略组选成同一个节点。
 - 托管电脑的出口网段：安全文档说地址向客户经理索取，没有公开清单。那是电脑访问外网时的源地址，不是 iPhone 要去连的目标。
 
-还不确定的是：iPhone 上 Grok Bot 语音到底是只走 `*.cursor.sh` / `api.x.ai` 的 WebSocket，还是另外使用了未公开的 WebRTC 中继。本目录没有通话抓包。若直连模块仍断线，在 Loon 的连接记录里看语音期间新出现的域名，再决定要不要加规则。
+还不确定的是：iPhone 上 Grok Bot 语音到底是只走 `*.cursor.sh` / `api.x.ai` 的 WebSocket，还是另外使用了未公开的 WebRTC 中继。本目录没有通话抓包，也没有发现可以单独写进规则的 STUN/TURN 主机。若走代理后语音仍断，在 Loon 的连接记录里看语音期间新出现的域名，再决定要不要加一条同样指向代理组的规则。

@@ -1,5 +1,5 @@
 #!name = Grok 服务分流
-#!desc = 把 Grok（grok.com、x.ai）和 Grok Bot 官方主机交给安装时选择的策略组，并对这些域名使用真实 IP、排除 MITM。不绕过 TUN / HTTP 代理。语音仍断时改用 Grok-WebRTC-Fix.lpx，不要两份同时启用。
+#!desc = 把 Grok（grok.com、x.ai）和 Grok Bot 官方主机交给安装时选择的代理策略组。这些域名在中国大陆一般无法直连。使用真实 IP 并排除 MITM，流量仍进入 Loon，由所选策略组转发。
 #!author = hahapkpk
 #!homepage = https://github.com/hahapkpk/tools/tree/main/grok-loon
 #!icon = https://grok.com/icon-512x512.png
@@ -9,9 +9,12 @@
 #!type = normal
 
 # 域名依据与「不写 IP」的原因见同目录 README.md。
-# 本插件只做分流、real-ip 和 MITM 排除。bypass-tun / skip-proxy 会让流量完全不进 Loon，
-# 写在这里会和你选的代理组打架，所以只放在 Grok-WebRTC-Fix.lpx。
-# 插件 [General] 白名单不含 disable-stun、udp-fallback-mode，这两项必须写在主配置，见 README。
+# 2026-12-06：撤回直连。使用者在中国大陆，grok.com 及相关主机直连不可达。
+# 本插件只有分流、real-ip 和 MITM 排除。没有 DIRECT 规则。
+# 不写 bypass-tun / skip-proxy：那两项会让这些域名完全不进 Loon，等于直连。
+# 插件 [General] 白名单不含 disable-stun。udp-fallback-mode 也不在白名单里。
+# 两者都写在主配置，见 README。udp-fallback-mode 只在所选节点没有 UDP 时决定 UDP 回退，
+# 不会把下面这些域名改成直连。
 # https://nsloon.com.cn/plugin
 
 [General]
