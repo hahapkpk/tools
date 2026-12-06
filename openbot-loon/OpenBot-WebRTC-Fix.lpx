@@ -1,5 +1,5 @@
 #!name = OpenBot 网络兼容（WebRTC 断流修复）
-#!desc = OpenBot 混合分流测试版：日本/新加坡 Signal 与 TURN、美国 Signal 使用插件所选 PROXY；电脑对端及内网直连。按地区分别选择策略请在主配置添加注释中的本地规则。保留真实 IP 与 MITM 排除。
+#!desc = OpenBot 混合分流：OpenBot 服务域名及已记录境外服务 IP 统一 PROXY；国内电脑对端、内网及 Tailscale 直连。保留真实 IP 与 MITM 排除。
 #!author = hahapkpk
 #!homepage = https://github.com/hahapkpk/tools/tree/main/openbot-loon
 #!icon = https://openbot.run/icon-512x512.png
@@ -18,8 +18,8 @@
 # udp-fallback-mode = DIRECT
 # TURN 中继 IP 来自本次抓包，可能随服务器调度改变。
 # 混合分流测试：公共服务 IP 不再强制旁路 TUN/HTTP Proxy，以便进行规则匹配。
-# 主配置及其他插件若仍含 openbot.run 泛域名或公共服务 IP 的旁路，需同步移除。
-# 历史公共服务 IP 保留精确规则，避免扩大到共享网段。
+# 主配置及其他插件若仍含 openbot.run/openbot.site 泛域名或公共服务 IP 的旁路，需同步移除。
+# 已记录境外公共服务 IP 统一 PROXY，保留精确 /32，不扩大到共享网段。
 # 若 WebSocket 返回 host_unavailable，应检查主机信令在线状态。
 # 36.155.215.118 本次未复现，暂不加入规则。
 
@@ -27,32 +27,17 @@
 
 real-ip = openbot.run,*.openbot.run,openbot.site,*.openbot.site
 
-bypass-tun = openbot.site,*.openbot.site,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,100.64.0.0/10,111.46.161.132/32,111.46.161.133/32,111.46.161.134/32,111.46.161.135/32
+bypass-tun = 192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,100.64.0.0/10,111.46.161.132/32,111.46.161.133/32,111.46.161.134/32,111.46.161.135/32
 
-skip-proxy = openbot.site,*.openbot.site,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,100.64.0.0/10,111.46.161.132/32,111.46.161.133/32,111.46.161.134/32,111.46.161.135/32
+skip-proxy = 192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,100.64.0.0/10,111.46.161.132/32,111.46.161.133/32,111.46.161.134/32,111.46.161.135/32
 
 [Rule]
 
-# LPX 仅支持 DIRECT/PROXY/REJECT；PROXY 使用插件绑定的一个策略组。
-# 如需按地区分别代理，请在主配置 [Rule] 顶部加入以下本地规则（本地规则优先）：
-# DOMAIN,signal-jp.openbot.run,Japan
-# DOMAIN,turn-jp.openbot.run,Japan
-# DOMAIN,signal-sg.openbot.run,Singapore
-# DOMAIN,turn-sg.openbot.run,Singapore
-# DOMAIN,signal-us.openbot.run,United States
-# IP-CIDR,23.81.40.73/32,Japan,no-resolve
-# 精确规则优先于通用后缀；TURN UDP 需要代理节点支持 UDP 转发。
-DOMAIN,signal-jp.openbot.run,PROXY
-DOMAIN,turn-jp.openbot.run,PROXY
-DOMAIN,signal-sg.openbot.run,PROXY
-DOMAIN,turn-sg.openbot.run,PROXY
-DOMAIN,signal-us.openbot.run,PROXY
-
-# 其他 OpenBot 域名保持直连。
-DOMAIN-SUFFIX,openbot.run,DIRECT
-
-# 托管站点，泛解析（任意子域都指向同一 Cloudflare 入口）
-DOMAIN-SUFFIX,openbot.site,DIRECT
+# OpenBot 服务域名统一使用插件绑定的 PROXY 策略组。
+# 域名规则优先于 IP 规则，避免服务域名提前命中 DIRECT。
+# TURN UDP 需要代理节点支持 UDP 转发。
+DOMAIN-SUFFIX,openbot.run,PROXY
+DOMAIN-SUFFIX,openbot.site,PROXY
 
 # 内网主机 / Tailscale 主机直连（主机在局域网或 100.64.0.0/10 时用）
 IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
@@ -60,15 +45,15 @@ IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
 IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
 IP-CIDR,100.64.0.0/10,DIRECT,no-resolve
 
-IP-CIDR,172.67.136.14/32,DIRECT,no-resolve
-IP-CIDR,104.21.46.68/32,DIRECT,no-resolve
-IP-CIDR,172.255.212.149/32,DIRECT,no-resolve
-IP-CIDR,23.106.44.143/32,DIRECT,no-resolve
-IP-CIDR,23.106.243.56/32,DIRECT,no-resolve
-IP-CIDR,95.216.243.233/32,DIRECT,no-resolve
+IP-CIDR,172.67.136.14/32,PROXY,no-resolve
+IP-CIDR,104.21.46.68/32,PROXY,no-resolve
+IP-CIDR,172.255.212.149/32,PROXY,no-resolve
+IP-CIDR,23.106.44.143/32,PROXY,no-resolve
+IP-CIDR,23.106.243.56/32,PROXY,no-resolve
+IP-CIDR,95.216.243.233/32,PROXY,no-resolve
 
-# 补充赫尔辛基备用节点（尚待设备实测）
-IP-CIDR,65.109.88.58/32,DIRECT,no-resolve
+# 赫尔辛基备用节点（代理效果尚待实测）
+IP-CIDR,65.109.88.58/32,PROXY,no-resolve
 
 # 用户指定的 WebRTC 对端动态地址池（仅覆盖四个已知 IP）
 IP-CIDR,111.46.161.132/32,DIRECT,no-resolve
@@ -78,7 +63,7 @@ IP-CIDR,111.46.161.135/32,DIRECT,no-resolve
 
 # 日本节点 ICE 候选地址（2026-12-06 晚间抓包；关联地址仍待实测）
 IP-CIDR,23.81.40.73/32,PROXY,no-resolve
-IP-CIDR,172.234.94.147/32,DIRECT,no-resolve
+IP-CIDR,172.234.94.147/32,PROXY,no-resolve
 
 [MitM]
 
