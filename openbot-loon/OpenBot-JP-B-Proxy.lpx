@@ -1,0 +1,33 @@
+#!name = OpenBot 日本线路 A/B · B 代理
+#!desc = B 代理对照用；与另一版、旧 OpenBot 插件和旧规则订阅不要同时开启。Windows 信令地区保持日本。
+#!system = iOS,iPadOS
+#!type = normal
+
+# 两版的域名、IP、真实 IP 和 MitM 排除完全相同；仅境外规则策略不同。
+# PROXY 由插件的代理策略选项映射到固定节点所在的策略组。
+# 域名覆盖日本、新加坡、澳洲等 OpenBot 信令及中继；按已有记录添加少量裸 IPv4。
+# 共享 CDN 按域名匹配，不按裸 IP 改规则，以免影响同 IP 的其他站点。
+# 若主配置还把 OpenBot 域名放进 bypass-tun 或写有抢先命中的本地规则，先备份，只暂停冲突条目。
+
+[General]
+real-ip = openbot.run,*.openbot.run,openbot.site,*.openbot.site
+include-tun = 172.255.212.149/32,23.106.44.143/32,23.106.243.56/32,95.216.243.233/32,65.109.88.58/32
+
+[Rule]
+DOMAIN-SUFFIX,openbot.run,PROXY
+DOMAIN-SUFFIX,openbot.site,PROXY
+IP-CIDR,172.255.212.149/32,PROXY,no-resolve
+IP-CIDR,23.106.44.143/32,PROXY,no-resolve
+IP-CIDR,23.106.243.56/32,PROXY,no-resolve
+IP-CIDR,95.216.243.233/32,PROXY,no-resolve
+IP-CIDR,65.109.88.58/32,PROXY,no-resolve
+
+# 国内已知对端地址，两版均直连；不加全局 GEOIP 或私网规则。
+IP-CIDR,36.155.215.118/32,DIRECT,no-resolve
+IP-CIDR,111.46.161.132/32,DIRECT,no-resolve
+IP-CIDR,111.46.161.133/32,DIRECT,no-resolve
+IP-CIDR,111.46.161.134/32,DIRECT,no-resolve
+IP-CIDR,111.46.161.135/32,DIRECT,no-resolve
+
+[MitM]
+hostname = -openbot.run,-*.openbot.run,-openbot.site,-*.openbot.site
