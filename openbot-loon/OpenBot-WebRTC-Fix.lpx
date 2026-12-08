@@ -1,23 +1,21 @@
-#!name = OpenBot 网络兼容（WebRTC 断流修复）
-#!desc = 修复 Loon 开启时 OpenBot WebRTC 重连异常：真实 IP、直连、TUN/HTTP Proxy 绕过及 MITM 排除，新增内网/Tailscale 旁路。STUN 与 UDP fallback 插件无法下发，需在主配置手动设，见文件内注释。启用前停用原 OpenBot PROXY 分流订阅。
+#!name = OpenBot 网络兼容（实测直连）
+#!desc = 2026-12-08 中国移动实测优化：OpenBot 信令及 STUN/TURN 统一直连，保留真实 IP、原 TUN/HTTP Proxy 绕过及 MITM 排除。请勿与 B 代理版或旧 OpenBot 分流同时启用。
 #!author = hahapkpk
 #!homepage = https://github.com/hahapkpk/tools/tree/main/openbot-loon
 #!icon = https://openbot.run/icon-512x512.png
 #!system = iOS,iPadOS
-#!date = 2026-12-04
+#!date = 2026-12-08
 #!tag = 网络优化,OpenBot
 #!type = normal
 
-# 官方建议：https://github.com/nightly-labs/openbot/blob/main/docs/TROUBLESHOOTING.md
-# 根因见 nightly-labs/openbot#10433：TURN 只依赖 turn.openbot.run 一个 DNS 名，
-# Fake-IP 返回 198.18.x.x 时解析失败（-105），拿不到 srflx/relay 候选；
-# 且 OpenBot 没有 443 端口 TURN，也不会自动切 relay-only，只能让直连和 TURN 都通。
-# 本插件只解决 Loon 侧；以下两项 Loon 官方插件 [General] 白名单不含，插件写了也不生效，
-# 必须在主配置 [General] 里手动加（见 Loon 设置步骤）：
-# disable-stun = false
-# udp-fallback-mode = DIRECT
-# TURN 中继 IP 来自本次抓包，可能随服务器调度改变。
-# 两个 Cloudflare 共享 IP 经用户实测，必须保留精确 /32 直连；不扩大到共享网段。
+# 参考：https://github.com/nightly-labs/openbot/blob/main/docs/TROUBLESHOOTING.md
+# 2026-12-08 iPhone 中国移动实测：多个境外 STUN 目标直连 5/5，代理阶段 0/5。
+# 实测代理出口为香港；日本 UDP 在代理阶段仍走直连，未完成完整 TURN 中继测试。
+# 23.81.40.73 全端口直连；历史动态端口不作固定匹配。
+# 原有真实 IP、TUN/HTTP Proxy 绕过和 MITM 排除保持不变。
+# 原有两个 Cloudflare 共享 IP 的精确 /32 规则沿用历史有效配置，不扩大范围。
+# 主配置建议保持 disable-stun = false、udp-fallback-mode = DIRECT。
+# 与 OpenBot-JP-B-Proxy.lpx 互斥启用；本地规则或绕过设置可能影响对照测试。
 
 [General]
 
@@ -29,11 +27,10 @@ skip-proxy = openbot.run,*.openbot.run,openbot.site,*.openbot.site,192.168.0.0/1
 
 [Rule]
 
-# 主域 + 全部子域：api / signal / turn / signal-sg / turn-sg 等已由后缀覆盖，
-# 其中 turn.openbot.run 是 STUN/TURN 唯一域名，解析失败是断流主因之一。
+# 主域及全部子域：API、信令、STUN/TURN 统一直连。
 DOMAIN-SUFFIX,openbot.run,DIRECT
 
-# 托管站点，泛解析（任意子域都指向同一 Cloudflare 入口）
+# 托管域名沿用原直连策略；本轮 HTTP 未得到响应。
 DOMAIN-SUFFIX,openbot.site,DIRECT
 
 # 内网主机 / Tailscale 主机直连（主机在局域网或 100.64.0.0/10 时用）
@@ -44,15 +41,21 @@ IP-CIDR,100.64.0.0/10,DIRECT,no-resolve
 
 IP-CIDR,172.67.136.14/32,DIRECT,no-resolve
 IP-CIDR,104.21.46.68/32,DIRECT,no-resolve
+# 日本信令及 STUN/TURN（本轮实测）
+IP-CIDR,23.81.40.73/32,DIRECT,no-resolve
+# 新加坡、美国、澳大利亚及芬兰
 IP-CIDR,172.255.212.149/32,DIRECT,no-resolve
 IP-CIDR,23.106.44.143/32,DIRECT,no-resolve
 IP-CIDR,23.106.243.56/32,DIRECT,no-resolve
 IP-CIDR,95.216.243.233/32,DIRECT,no-resolve
 
-# 补充赫尔辛基备用节点（尚待设备实测）
+# 芬兰备用节点（本轮直连 STUN 5/5）
 IP-CIDR,65.109.88.58/32,DIRECT,no-resolve
 
-# 用户指定的 WebRTC 对端动态地址池（仅覆盖四个已知 IP）
+# 国内已知服务器（本轮直连 TLS 8/8）
+IP-CIDR,36.155.215.118/32,DIRECT,no-resolve
+
+# 用户指定的 WebRTC 对端动态地址池（沿用原规则，本轮未证实端口可达）
 IP-CIDR,111.46.161.132/32,DIRECT,no-resolve
 IP-CIDR,111.46.161.133/32,DIRECT,no-resolve
 IP-CIDR,111.46.161.134/32,DIRECT,no-resolve
