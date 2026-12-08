@@ -1,38 +1,29 @@
-#!name = OpenBot 日本线路 · 实测直连
-#!desc = 2026-12-08 中国移动实测优化：OpenBot 域名及已知信令/STUN/TURN IP 统一 DIRECT。不要与旧 OpenBot 插件或分流订阅同时开启。
+#!name = OpenBot 日本线路 A/B · B 代理
+#!desc = B 代理对照用；与另一版、旧 OpenBot 插件和旧规则订阅不要同时开启。Windows 信令地区保持日本。
 #!system = iOS,iPadOS
 #!type = normal
-#!date = 2026-12-08
 
-# 原 OpenBot-JP-B-Proxy.lpx 原址更新，保留订阅 URL。
-# iPhone 中国移动实测：多个境外服务器直连 STUN 5/5，代理阶段 0/5。
-# 代理实测出口为香港；不代表所有代理节点。日本 UDP 在代理阶段实际仍为直连。
-# 23.81.40.73 改为全端口直连，不再按历史动态端口 20063 匹配。
-# 保留原有 real-ip、include-tun 和 MITM 排除，不扩大 TUN 绕过范围。
-# Cloudflare 共享 IP 不新增裸 IP 规则，优先按域名匹配；已有本地规则暂不改动。
-# 国内自有服务器动态地址沿用原规则，本次端口测试未验证其可用性。
+# 两版的域名、IP、真实 IP 和 MitM 排除完全相同；原有境外规则仅策略不同；B 另有一个端口限定的补测地址。
+# PROXY 由插件的代理策略选项映射到固定节点所在的策略组。
+# 域名覆盖日本、新加坡、澳洲等 OpenBot 信令及中继；按已有记录添加少量裸 IPv4。
+# 共享 CDN 按域名匹配，不按裸 IP 改规则，以免影响同 IP 的其他站点。
+# 若主配置还把 OpenBot 域名放进 bypass-tun 或写有抢先命中的本地规则，先备份，只暂停冲突条目。
 
 [General]
 real-ip = openbot.run,*.openbot.run,openbot.site,*.openbot.site
 include-tun = 172.255.212.149/32,23.106.44.143/32,23.106.243.56/32,95.216.243.233/32,65.109.88.58/32
 
 [Rule]
-DOMAIN-SUFFIX,openbot.run,DIRECT
-DOMAIN-SUFFIX,openbot.site,DIRECT
+AND,((DEST-PORT,20063),(IP-CIDR,23.81.40.73/32,no-resolve)),PROXY
+DOMAIN-SUFFIX,openbot.run,PROXY
+DOMAIN-SUFFIX,openbot.site,PROXY
+IP-CIDR,172.255.212.149/32,PROXY,no-resolve
+IP-CIDR,23.106.44.143/32,PROXY,no-resolve
+IP-CIDR,23.106.243.56/32,PROXY,no-resolve
+IP-CIDR,95.216.243.233/32,PROXY,no-resolve
+IP-CIDR,65.109.88.58/32,PROXY,no-resolve
 
-# 日本
-IP-CIDR,23.81.40.73/32,DIRECT,no-resolve
-# 新加坡
-IP-CIDR,172.255.212.149/32,DIRECT,no-resolve
-# 美国
-IP-CIDR,23.106.44.143/32,DIRECT,no-resolve
-# 澳大利亚
-IP-CIDR,23.106.243.56/32,DIRECT,no-resolve
-# 芬兰
-IP-CIDR,95.216.243.233/32,DIRECT,no-resolve
-IP-CIDR,65.109.88.58/32,DIRECT,no-resolve
-
-# 国内已知对端地址，保持原规则
+# 国内已知对端地址，两版均直连；不加全局 GEOIP 或私网规则。
 IP-CIDR,36.155.215.118/32,DIRECT,no-resolve
 IP-CIDR,111.46.161.132/32,DIRECT,no-resolve
 IP-CIDR,111.46.161.133/32,DIRECT,no-resolve
