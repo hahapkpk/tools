@@ -1,0 +1,82 @@
+#!name = OpenBot 日本线路 C · 信令代理 + 媒体直连
+#!desc = C 版：API、网页端与信令走代理保证入口可达，STUN/TURN 媒体面强制直连，让 ICE 拿到真实公网 IP。用于「B 代理版能连上但一直连接重试」。与 A、B 两版互斥启用。
+#!author = hahapkpk
+#!homepage = https://github.com/hahapkpk/tools/tree/main/openbot-loon
+#!icon = https://openbot.run/icon-512x512.png
+#!system = iOS,iPadOS
+#!date = 2026-12-08
+#!tag = OpenBot,WebRTC,分流
+#!type = normal
+
+# ── 为什么需要 C 版 ───────────────────────────────────────────────
+# B 版把 STUN/TURN 也交给了代理。STUN 的返回结果是「代理节点的出口 IP」，
+# 而代理节点不接受入站连接，这个候选地址永远打不通：
+#   手机 → 代理出口(不可入站)  ✗
+# 于是 ICE 只能全程走 TURN 中继，中继本身又经代理绕一圈：
+#   单位 → 东京 TURN → 代理节点 → 手机
+# 延迟叠加、UDP 中继易断，表现就是「连接重试」。
+#
+# ── C 版做法 ─────────────────────────────────────────────────────
+# 1. api / 网页端 / 信令：仍走 PROXY，保证受限网络下入口可达（纯 TCP，代理无副作用）。
+# 2. STUN / TURN：按「精确域名 + IP 兜底」双重命中强制 DIRECT。
+#    - 域名规则应对正常的 hostname 连接；
+#    - IP 规则应对 WebRTC 栈自己解析后直接向 IP 发包、域名规则不命中的情况。
+#    两条路径任一命中，媒体面都是直连，ICE 拿到的是真实公网 IP。
+# 3. 规则顺序：turn 域名 → signal 域名 → 主域后缀 → 媒体 IP 兜底 → Cloudflare → 国内对端。
+#    命中即停，IP 兜底放最后，域名匹配失败时信令也会退回直连（可接受，直连信令实测可用）。
+#
+# ── 使用前提 ─────────────────────────────────────────────────────
+# 1. 主配置的 bypass-tun / skip-proxy 里不能有 openbot.run / *.openbot.run，
+#    否则流量根本不进 Loon，本规则不会生效（从 A 版切过来时尤其注意）。
+# 2. 主配置保持 disable-stun = false、udp-fallback-mode = DIRECT，
+#    否则直连 UDP 会被当成「无法代理」而丢弃。
+# 3. 与 OpenBot-WebRTC-Fix.lpx（A 全直连）、OpenBot-JP-B-Proxy.lpx（B 全代理）互斥。
+# 4. Windows 端信令地区当前为日本（openbot-signal-home-v1.json = jp），故以 turn-jp 为主路径。
+
+[General]
+real-ip = openbot.run,*.openbot.run,openbot.site,*.openbot.site
+include-tun = 23.81.40.73/32,172.255.212.149/32,23.106.44.143/32,23.106.243.56/32,95.216.243.233/32,65.109.88.58/32,172.67.136.14/32,104.21.46.68/32
+
+[Rule]
+
+# ── 1. TURN / STUN：媒体面直连，必须排在主域后缀规则之前 ──
+DOMAIN,turn-jp.openbot.run,DIRECT
+DOMAIN,turn-sg.openbot.run,DIRECT
+DOMAIN,turn-us.openbot.run,DIRECT
+DOMAIN,turn-au.openbot.run,DIRECT
+DOMAIN,turn.openbot.run,DIRECT
+DOMAIN,stun.openbot.run,DIRECT
+
+# ── 2. 信令：纯 TCP 443，走代理 ──
+DOMAIN,signal-jp.openbot.run,PROXY
+DOMAIN,signal-sg.openbot.run,PROXY
+DOMAIN,signal-us.openbot.run,PROXY
+DOMAIN,signal-au.openbot.run,PROXY
+DOMAIN,signal.openbot.run,PROXY
+
+# ── 3. 其余 openbot 主域：API、网页端、更新、统计 ──
+DOMAIN-SUFFIX,openbot.run,PROXY
+DOMAIN-SUFFIX,openbot.site,PROXY
+
+# ── 4. 媒体面 IP 兜底：WebRTC 栈可能解析成 IP 后直接发包 ──
+# 日本 / 新加坡 / 美国 / 澳大利亚 / 芬兰（signal 与 turn 同 IP，域名规则优先，未命中则直连）
+IP-CIDR,23.81.40.73/32,DIRECT,no-resolve
+IP-CIDR,172.255.212.149/32,DIRECT,no-resolve
+IP-CIDR,23.106.44.143/32,DIRECT,no-resolve
+IP-CIDR,23.106.243.56/32,DIRECT,no-resolve
+IP-CIDR,95.216.243.233/32,DIRECT,no-resolve
+IP-CIDR,65.109.88.58/32,DIRECT,no-resolve
+
+# ── 5. Cloudflare 入口：与 api/网页保持一致走代理 ──
+# 注意：这两个是 Cloudflare 共享 IP，命中同 IP 的其它站点也会被代理。
+# 不需要时可整段删除，域名规则已能覆盖 openbot.run 全站。
+IP-CIDR,172.67.136.14/32,PROXY,no-resolve
+IP-CIDR,104.21.46.68/32,PROXY,no-resolve
+
+# ── 6. 国内对端：直连 ──
+# 单位公网出口所在段（广州移动），给 P2P 打洞留出真实路径。
+IP-CIDR,111.46.161.0/24,DIRECT,no-resolve
+IP-CIDR,36.155.215.118/32,DIRECT,no-resolve
+
+[MitM]
+hostname = -openbot.run,-*.openbot.run,-openbot.site,-*.openbot.site

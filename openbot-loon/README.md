@@ -10,8 +10,23 @@
 | `OpenBot-All.list` | 域名 + IP 全量规则，策略写死为 `PROXY`，自行替换成你的策略组 | `https://raw.githubusercontent.com/hahapkpk/tools/main/openbot-loon/OpenBot-All.list` |
 | `OpenBot.list` | 仅域名规则，策略写死为 `PROXY` | `https://raw.githubusercontent.com/hahapkpk/tools/main/openbot-loon/OpenBot.list` |
 | `OpenBot-DIRECT.list` | 仅域名规则，OpenBot 流量走直连 | `https://raw.githubusercontent.com/hahapkpk/tools/main/openbot-loon/OpenBot-DIRECT.list` |
+| `OpenBot-JP-C-Split.lpx` | C 版：信令走代理 + STUN/TURN 媒体面直连，用于「代理能连上但一直重试」 | `https://raw.githubusercontent.com/hahapkpk/tools/main/openbot-loon/OpenBot-JP-C-Split.lpx` |
 
 `gen-openbot-list.ps1` 是生成脚本：`.\gen-openbot-list.ps1 -Policy "我的代理"`，会按当前 DNS 重新解析并写出 `OpenBot-All.list`。
+
+## A / B / C 三版怎么选
+
+三个 `.lpx` 互斥，同时只能启用一个。
+
+| 版本 | 文件 | 信令 / API | STUN / TURN | 适用场景 |
+| --- | --- | --- | --- | --- |
+| A 全直连 | `OpenBot-WebRTC-Fix.lpx` | 直连 | 直连 | 直连能连通时首选，延迟最低 |
+| B 全代理 | `OpenBot-JP-B-Proxy.lpx` | 代理 | 代理 | 信令入口被墙、直连完全连不上时用 |
+| C 混合 | `OpenBot-JP-C-Split.lpx` | 代理 | 直连 | B 能连上但一直「连接重试」时用 |
+
+C 版解决的问题：B 版把 STUN 也代理了，手机拿到的公网候选是代理节点出口 IP，而代理节点不接受入站连接，P2P 必然失败，只能全程绕 TURN 中继再穿代理，表现为反复重试。C 版把媒体面（UDP）放回直连，ICE 才能拿到真实公网 IP。
+
+切换时注意：主配置的 `bypass-tun` / `skip-proxy` 里不要残留 `openbot.run`（A 版会写这两项），否则规则不生效；同时保持 `disable-stun = false`、`udp-fallback-mode = DIRECT`。
 
 ## 安装（插件方式）
 
