@@ -1,9 +1,12 @@
 #!name = OpenBot 日本线路 A/B · B 代理
-#!desc = B 代理对照用；与另一版、旧 OpenBot 插件和旧规则订阅不要同时开启。Windows 信令地区保持日本。
+#!desc = B 代理对照用；六个境外信令/STUN/TURN IP 全端口代理，国内对端保持直连。与直连版及旧 OpenBot 分流互斥启用。Windows 信令地区保持日本。
 #!system = iOS,iPadOS
+#!date = 2026-12-08
 #!type = normal
 
-# 两版的域名、IP、真实 IP 和 MitM 排除完全相同；原有境外规则仅策略不同；B 另有一个端口限定的补测地址。
+# B 版用于代理对照测试；直连版保留原有 TUN/HTTP Proxy 绕过及 Cloudflare IP 直连。
+# 日本信令/TURN IP 改为全端口代理，不依赖已失效或动态变化的历史端口。
+# 测试时确认实际代理出口；主配置 udp-fallback-mode = REJECT 可用于严格对照，日常使用按需恢复 DIRECT。
 # PROXY 由插件的代理策略选项映射到固定节点所在的策略组。
 # 域名覆盖日本、新加坡、澳洲等 OpenBot 信令及中继；按已有记录添加少量裸 IPv4。
 # 共享 CDN 按域名匹配，不按裸 IP 改规则，以免影响同 IP 的其他站点。
@@ -11,12 +14,12 @@
 
 [General]
 real-ip = openbot.run,*.openbot.run,openbot.site,*.openbot.site
-include-tun = 172.255.212.149/32,23.106.44.143/32,23.106.243.56/32,95.216.243.233/32,65.109.88.58/32
+include-tun = 23.81.40.73/32,172.255.212.149/32,23.106.44.143/32,23.106.243.56/32,95.216.243.233/32,65.109.88.58/32
 
 [Rule]
-AND,((DEST-PORT,20063),(IP-CIDR,23.81.40.73/32,no-resolve)),PROXY
 DOMAIN-SUFFIX,openbot.run,PROXY
 DOMAIN-SUFFIX,openbot.site,PROXY
+IP-CIDR,23.81.40.73/32,PROXY,no-resolve
 IP-CIDR,172.255.212.149/32,PROXY,no-resolve
 IP-CIDR,23.106.44.143/32,PROXY,no-resolve
 IP-CIDR,23.106.243.56/32,PROXY,no-resolve
