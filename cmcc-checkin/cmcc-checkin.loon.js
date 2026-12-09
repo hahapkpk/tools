@@ -1,0 +1,548 @@
+/**
+ * 中国移动 APP 每日签到（Loon Cron Script）
+ *
+ * 仓库：https://github.com/hahapkpk/tools
+ *
+ * 说明：
+ * - 通过 Loon 插件 [Argument] 传入一次抓包凭据；
+ * - 凭据保存在 Loon 的 $persistentStore，之后自动复用；
+ * - jwtToken 每次登录会轮换，脚本会自动写回；
+ * - 依赖 Loon $httpClient 的 auto-cookie 在同一次执行内复用 Cookie。
+ */
+
+var ACTIVITY_ID = "1021122301";
+var CHANNEL_ID = "P00000132551";
+var SSO_BASE = "https://wx.10086.cn/qwhdsso";
+var DOMARK_URL =
+  "https://wx.10086.cn/qwhdhub/api/mark/mark31/domark";
+var USER_AGENT =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) " +
+  "AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148/wkwebview " +
+  "leadeon/12.5.9/CMCCIT";
+var REQUEST_TIMEOUT = 20000;
+
+var KEY_JWT = "cmcc_jwt_token";
+var KEY_TOKEN = "cmcc_session_token";
+var KEY_YX = "cmcc_yx";
+var KEY_CHECK_ID = "cmcc_user_check_id";
+var KEY_PROVINCE = "cmcc_province_code";
+var KEY_CITY = "cmcc_city_code";
+var KEY_NODE = "cmcc_node";
+var KEY_ARG_JWT = "cmcc_arg_jwt";
+var KEY_ARG_TOKEN = "cmcc_arg_token";
+
+var finished = false;
+
+function log(message) {
+  console.log("[CMCC] " + message);
+}
+
+function finish() {
+  if (finished) return;
+  finished = true;
+  $done();
+}
+
+function notify(title, subtitle, body) {
+  try {
+    $notification.post(title, subtitle, body);
+  } catch (error) {
+    log("notification failed: " + error);
+  }
+}
+
+function fail(step, reason, detail) {
+  var message = step + "：" + reason;
+  if (detail) message += "\n" + String(detail).slice(0, 300);
+  log("FAIL " + message);
+  notify("中国移动签到失败", step, message);
+  finish();
+}
+
+function toText(value) {
+  if (value === null || value === undefined) return "";
+  return String(value).replace(/^\s+|\s+$/g, "");
+}
+
+function toBool(value) {
+  if (value === true) return true;
+  if (value === false || value === null || value === undefined) {
+    return false;
+  }
+  var text = String(value).toLowerCase();
+  return text === "true" || text === "1";
+}
+
+function bodyText(data) {
+  if (data === null || data === undefined) return "";
+  if (typeof data === "string") return data;
+  if (
+    typeof ArrayBuffer !== "undefined" &&
+    data instanceof ArrayBuffer
+  ) {
+    data = new Uint8Array(data);
+  }
+  if (typeof TextDecoder !== "undefined") {
+    try {
+      return new TextDecoder("utf-8").decode(data);
+    } catch (error) {
+      // fall through
+    }
+  }
+  var binary = "";
+  for (var i = 0; i < data.length; i++) {
+    binary += String.fromCharCode(data[i]);
+  }
+  try {
+    return decodeURIComponent(escape(binary));
+  } catch (error) {
+    return binary;
+  }
+}
+
+function headerValue(headers, name) {
+  if (!headers) return "";
+  var target = String(name).toLowerCase();
+  for (var key in headers) {
+    if (!Object.prototype.hasOwnProperty.call(headers, key)) continue;
+    if (String(key).toLowerCase() !== target) continue;
+    var value = headers[key];
+    if (Object.prototype.toString.call(value) === "[object Array]") {
+      return value.join("\n");
+    }
+    return String(value);
+  }
+  return "";
+}
+
+function cookieValue(setCookie, name) {
+  if (!setCookie) return "";
+  var escaped = String(name).replace(
+    /[.*+?^${}()|[\]\\]/g,
+    "\\$&"
+  );
+  var pattern = new RegExp(
+    "(?:^|[;,\\s])" + escaped + "=([^;,\\s]+)"
+  );
+  var match = pattern.exec(setCookie);
+  return match ? match[1] : "";
+}
+
+function pad2(value) {
+  return value < 10 ? "0" + value : String(value);
+}
+
+function today() {
+  var now = new Date();
+  return (
+    String(now.getFullYear()) +
+    pad2(now.getMonth() + 1) +
+    pad2(now.getDate())
+  );
+}
+
+function parseArgument(argument) {
+  if (argument === null || argument === undefined) return {};
+  if (typeof argument === "object") return argument;
+  var text = toText(argument);
+  if (!text) return {};
+  if (text.charAt(0) === "{") {
+    try {
+      return JSON.parse(text);
+    } catch (error) {
+      log("argument JSON parse failed: " + error);
+      return {};
+    }
+  }
+  var result = {};
+  var pairs = text.split("&");
+  for (var i = 0; i < pairs.length; i++) {
+    var index = pairs[i].indexOf("=");
+    if (index <= 0) continue;
+    var key = decodeURIComponent(pairs[i].slice(0, index));
+    var value = decodeURIComponent(pairs[i].slice(index + 1));
+    result[key] = value;
+  }
+  return result;
+}
+
+function readStore(key) {
+  var value = $persistentStore.read(key);
+  return value === null || value === undefined ? "" : String(value);
+}
+
+function writeStore(key, value) {
+  try {
+    $persistentStore.write(String(value), key);
+  } catch (error) {
+    log("persistentStore write failed: " + error);
+  }
+}
+
+function request(method, options, callback, retried) {
+  options.timeout = options.timeout || REQUEST_TIMEOUT;
+  options["auto-cookie"] = true;
+  options["auto-redirect"] = true;
+  options.insecure = true;
+  options.alpn = "h1";
+  if (!options.node) options.node = "DIRECT";
+  $httpClient[method](options, function (error, response, data) {
+    if (error && !retried) {
+      log("request error, retry once: " + error);
+      setTimeout(function () {
+        request(method, options, callback, true);
+      }, 2000);
+      return;
+    }
+    callback(error, response, data);
+  });
+}
+
+function actUrl(yx) {
+  return (
+    "https://wx.10086.cn/qwhdhub/qwhdmark/" +
+    ACTIVITY_ID +
+    "?channelId=" +
+    CHANNEL_ID +
+    "&yx=" +
+    encodeURIComponent(yx)
+  );
+}
+
+function ssoLoginUrl(yx) {
+  return (
+    SSO_BASE +
+    "/login?dlwmh=true&actUrl=" +
+    encodeURIComponent(actUrl(yx))
+  );
+}
+
+function resolveLoginUrl(ssoUrl, loginPath) {
+  if (/^https?:\/\//i.test(loginPath)) return loginPath;
+  var match = /^(https?):\/\/([^/]+)(\/[^?#]*)?/.exec(ssoUrl);
+  if (!match) return loginPath;
+  var scheme = match[1];
+  var host = match[2];
+  var basePath = match[3] || "/";
+  var segments = basePath.split("/");
+  var contextPath = "";
+  for (var i = 0; i < segments.length; i++) {
+    if (segments[i]) {
+      contextPath = "/" + segments[i];
+      break;
+    }
+  }
+  var path =
+    loginPath.charAt(0) === "/" ? loginPath : "/" + loginPath;
+  if (contextPath && path.indexOf(contextPath + "/") === 0) {
+    return scheme + "://" + host + path;
+  }
+  return scheme + "://" + host + contextPath + path;
+}
+
+function absoluteUrl(url) {
+  if (!url) return "";
+  if (/^https?:\/\//i.test(url)) return url;
+  if (url.charAt(0) === "/") return "https://wx.10086.cn" + url;
+  return "https://wx.10086.cn/" + url;
+}
+
+function applySecret(field, storeKey, argKey, arg, settings, force) {
+  var incoming = toText(arg[field]);
+  if (!incoming) return;
+  var lastArgument = readStore(argKey);
+  if (force || !settings[field] || incoming !== lastArgument) {
+    settings[field] = incoming;
+    writeStore(storeKey, incoming);
+    writeStore(argKey, incoming);
+    log(field + " updated from argument");
+  }
+}
+
+function loadSettings(argument) {
+  var arg = parseArgument(argument);
+  var settings = {
+    jwtToken: readStore(KEY_JWT),
+    token: readStore(KEY_TOKEN),
+    yx: readStore(KEY_YX),
+    userCheckId: readStore(KEY_CHECK_ID),
+    provinceCode: readStore(KEY_PROVINCE) || "270",
+    cityCode: readStore(KEY_CITY) || "0712",
+    node: readStore(KEY_NODE) || "DIRECT",
+  };
+  var force = toBool(arg.force);
+
+  if (toText(arg.yx)) {
+    settings.yx = toText(arg.yx);
+    writeStore(KEY_YX, settings.yx);
+  }
+  if (toText(arg.userCheckId)) {
+    settings.userCheckId = toText(arg.userCheckId);
+    writeStore(KEY_CHECK_ID, settings.userCheckId);
+  }
+  if (toText(arg.provinceCode)) {
+    settings.provinceCode = toText(arg.provinceCode);
+    writeStore(KEY_PROVINCE, settings.provinceCode);
+  }
+  if (toText(arg.cityCode)) {
+    settings.cityCode = toText(arg.cityCode);
+    writeStore(KEY_CITY, settings.cityCode);
+  }
+  if (toText(arg.node)) {
+    settings.node = toText(arg.node);
+    writeStore(KEY_NODE, settings.node);
+  }
+
+  applySecret("jwtToken", KEY_JWT, KEY_ARG_JWT, arg, settings, force);
+  applySecret("token", KEY_TOKEN, KEY_ARG_TOKEN, arg, settings, force);
+
+  if (arg && Object.keys(arg).length) {
+    log("settings loaded");
+  }
+  return settings;
+}
+
+function step1(settings, date) {
+  log("1/4 open sso login page");
+  request(
+    "get",
+    {
+      url: ssoLoginUrl(settings.yx),
+      headers: {
+        Accept:
+          "text/html,application/xhtml+xml,application/xml;" +
+          "q=0.9,*/*;q=0.8",
+        "User-Agent": USER_AGENT,
+        "Accept-Language": "zh-CN,zh-Hans;q=0.9",
+      },
+      node: settings.node,
+    },
+    function (error, response, data) {
+      if (error) return fail("登录页", String(error));
+      var status = response ? Number(response.status) : 0;
+      if (status !== 200) {
+        return fail(
+          "登录页",
+          "HTTP " + status,
+          bodyText(data)
+        );
+      }
+      var html = bodyText(data);
+      var match = /var\s+loginPath\s*=\s*['"]([^'"]+)['"]/.exec(
+        html
+      );
+      if (!match) {
+        return fail("登录页", "未找到 loginPath", html);
+      }
+      var loginPath = match[1].replace(/&amp;/g, "&");
+      step2(
+        settings,
+        date,
+        resolveLoginUrl(ssoLoginUrl(settings.yx), loginPath)
+      );
+    }
+  );
+}
+
+function step2(settings, date, loginUrl) {
+  log("2/4 appTokenLogin");
+  var payload = {
+    jwtToken: settings.jwtToken,
+    token: settings.token,
+    provinceCode: settings.provinceCode,
+    cityCode: settings.cityCode,
+    userCheckId: settings.userCheckId,
+    carrierOperator: "002",
+    appVersionCode: "12.5.9",
+    took: 31,
+  };
+  request(
+    "post",
+    {
+      url: loginUrl,
+      headers: {
+        Accept: "*/*",
+        "Content-Type": "application/json;charset=UTF-8",
+        Origin: "https://wx.10086.cn",
+        "User-Agent": USER_AGENT,
+        Referer: ssoLoginUrl(settings.yx),
+        "Accept-Language": "zh-CN,zh-Hans;q=0.9",
+      },
+      body: JSON.stringify(payload),
+      node: settings.node,
+    },
+    function (error, response, data) {
+      if (error) return fail("登录接口", String(error));
+      var status = response ? Number(response.status) : 0;
+      var text = bodyText(data);
+      var result;
+      try {
+        result = JSON.parse(text);
+      } catch (parseError) {
+        return fail(
+          "登录接口",
+          "返回非 JSON（HTTP " + status + "）",
+          text
+        );
+      }
+      if (!result || result.code !== "SUCCESS") {
+        return fail(
+          "登录接口",
+          (result && (result.msg || result.code)) || "未知错误",
+          text
+        );
+      }
+      var info = result.data || {};
+      if (!info.url) {
+        return fail("登录接口", "缺少签到页 URL", text);
+      }
+      if (info.jwt && String(info.jwt) !== settings.jwtToken) {
+        settings.jwtToken = String(info.jwt);
+        writeStore(KEY_JWT, settings.jwtToken);
+        log("jwtToken rotated and saved");
+      }
+      step3(settings, date, absoluteUrl(String(info.url)));
+    }
+  );
+}
+
+function step3(settings, date, pageUrl) {
+  log("3/4 open check-in page");
+  request(
+    "get",
+    {
+      url: pageUrl,
+      headers: {
+        Accept:
+          "text/html,application/xhtml+xml,application/xml;" +
+          "q=0.9,*/*;q=0.8",
+        "User-Agent": USER_AGENT,
+        Referer: ssoLoginUrl(settings.yx),
+        "Accept-Language": "zh-CN,zh-Hans;q=0.9",
+      },
+      node: settings.node,
+    },
+    function (error, response, data) {
+      if (error) return fail("签到页", String(error));
+      var status = response ? Number(response.status) : 0;
+      var html = bodyText(data);
+      if (status !== 200) {
+        return fail("签到页", "HTTP " + status, html);
+      }
+      var setCookie = headerValue(response.headers, "set-cookie");
+      var sessionToken = cookieValue(
+        setCookie,
+        "QWHD_SESSION_TOKEN"
+      );
+      if (setCookie && !sessionToken) {
+        return fail(
+          "签到页",
+          "Set-Cookie 中没有 QWHD_SESSION_TOKEN",
+          html
+        );
+      }
+      if (sessionToken) {
+        log("QWHD_SESSION_TOKEN captured");
+      } else {
+        log("Set-Cookie not exposed; rely on Loon auto-cookie");
+      }
+      step4(settings, date);
+    }
+  );
+}
+
+function classify(text, httpStatus) {
+  if (/HAVE_MARKED|今日已签到|无法再次签到/.test(text)) {
+    return "already";
+  }
+  if (
+    /"code"\s*:\s*"SUCCESS"|"success"\s*:\s*true|"status"\s*:\s*"SUCCESS"|签到成功/.test(
+      text
+    )
+  ) {
+    return "success";
+  }
+  if (
+    /GOTO_LOGIN|DATE_ERROR|"code"\s*:\s*"FAILED"|签到失败/.test(
+      text
+    )
+  ) {
+    return "failure";
+  }
+  if (httpStatus >= 200 && httpStatus < 300) return "unknown";
+  return "failure";
+}
+
+function step4(settings, date) {
+  log("4/4 domark " + date);
+  request(
+    "post",
+    {
+      url: DOMARK_URL,
+      headers: {
+        "Content-Type": "application/json;charset=UTF-8",
+        Origin: "https://wx.10086.cn",
+        Referer: actUrl(settings.yx),
+        "User-Agent": USER_AGENT,
+        "login-check": "1",
+        "x-requested-with": "XMLHttpRequest",
+      },
+      body: JSON.stringify({ date: date }),
+      node: settings.node,
+    },
+    function (error, response, data) {
+      if (error) return fail("签到", String(error));
+      var status = response ? Number(response.status) : 0;
+      var text = bodyText(data);
+      var result = classify(text, status);
+      log("result " + result + " " + text.slice(0, 300));
+      if (result === "already") {
+        notify(
+          "中国移动签到",
+          "今日已签到",
+          date + "\n" + text.slice(0, 200)
+        );
+        finish();
+      } else if (result === "success") {
+        notify(
+          "中国移动签到",
+          "签到成功",
+          date + "\n" + text.slice(0, 200)
+        );
+        finish();
+      } else if (result === "failure") {
+        fail("签到", "接口返回失败", text);
+      } else {
+        notify(
+          "中国移动签到",
+          "结果未知",
+          date + "\n" + text.slice(0, 300)
+        );
+        finish();
+      }
+    }
+  );
+}
+
+function main() {
+  var argument =
+    typeof $argument === "undefined" ? null : $argument;
+  var settings = loadSettings(argument);
+  if (!settings.jwtToken || !settings.token) {
+    return fail(
+      "配置",
+      "缺少 jwtToken/token，请在 Loon 插件参数中填写"
+    );
+  }
+  if (!settings.yx || !settings.userCheckId) {
+    return fail(
+      "配置",
+      "缺少 yx/userCheckId，请在 Loon 插件参数中填写"
+    );
+  }
+  var date = today();
+  log("date " + date);
+  step1(settings, date);
+}
+
+main();

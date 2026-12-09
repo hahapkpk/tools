@@ -1,0 +1,24 @@
+#!name = 中国移动每日签到
+#!desc = 每天 07:00 自动为中国移动 APP 签到。首次填写一次抓包凭据，之后自动复用并轮换 jwtToken。
+#!author = hahapkpk
+#!homepage = https://github.com/hahapkpk/tools
+#!date = 2026-12-09
+#!tag = 签到,中国移动
+#!type = normal
+#!system = iOS,iPadOS
+#!loon_version = 3.5.1(983)
+
+[Argument]
+jwtToken = input,"",type=string,tag=JWT令牌,desc=从抓包 appTokenLogin 请求体复制 jwtToken
+token = input,"",type=string,tag=Token,desc=从抓包 appTokenLogin 请求体复制 token
+yx = input,"",type=string,tag=YX,desc=签到页 URL 中的 yx 参数
+userCheckId = input,"",type=string,tag=UserCheckId,desc=从抓包 appTokenLogin 请求体复制 userCheckId
+provinceCode = input,"270",type=string,tag=省份代码,desc=默认 270（湖北）
+cityCode = input,"0712",type=string,tag=城市代码,desc=默认 0712（孝感）
+node = input,"DIRECT",type=string,tag=代理节点,desc=DIRECT 或 Loon 节点名
+cronExpression = input,"0 7 * * *",type=string,tag=执行时间,desc=5 段 Cron，默认每天 07:00
+enabled = switch,true,type=boolean,tag=启用
+force = switch,false,type=boolean,tag=强制覆盖凭据,desc=更新凭据后如未生效，打开一次
+
+[Script]
+cron ${cronExpression} then script("https://cdn.jsdelivr.net/gh/hahapkpk/tools@main/cmcc-checkin/cmcc-checkin.loon.js", {${jwtToken}, ${token}, ${yx}, ${userCheckId}, ${provinceCode}, ${cityCode}, ${node}, ${force}}) with enable=${enabled}, timeout=300, tag="中国移动签到"
