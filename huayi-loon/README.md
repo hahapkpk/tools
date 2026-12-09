@@ -13,8 +13,8 @@
 
 1. **倍速解锁** — `getCourseWareControl` 响应改写：
    - `if_rate_play_limit: 0`
-   - `rate_play_limit_num: 3.0`
-   - `videoSpeed.isSpeed = "1"`，`playSpeed` 加入 `2.0/3.0`
+   - `rate_play_limit_num: 20.0`
+   - `videoSpeed.isSpeed = "1"`，`playSpeed` 提供 `2.0/4.0/8.0/10.0/20.0`
 2. **进度条解锁** — `if_processbar_able: 1`（部分课件可拖动）
 3. **人脸提示屏蔽** — `if_face_recognition_show` / `if_face_course_ware_play` / `if_random_face_recognition_show` 置 0（仅隐藏客户端提示，服务端强校验不受影响）
 4. **多终端互踢关闭** — `if_deny_multiterminal_play: "0"`
