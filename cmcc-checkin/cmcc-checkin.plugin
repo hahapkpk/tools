@@ -22,3 +22,4 @@ force = switch,false,type=boolean,tag=强制覆盖凭据,desc=更新凭据后如
 
 [Script]
 cron ${cronExpression} then script("https://cdn.jsdelivr.net/gh/hahapkpk/tools@main/cmcc-checkin/cmcc-checkin.loon.js", {${jwtToken}, ${token}, ${yx}, ${userCheckId}, ${provinceCode}, ${cityCode}, ${node}, ${force}}) with enable=${enabled}, timeout=300, tag="中国移动签到"
+generic then script("https://cdn.jsdelivr.net/gh/hahapkpk/tools@main/cmcc-checkin/cmcc-checkin.loon.js", {${jwtToken}, ${token}, ${yx}, ${userCheckId}, ${provinceCode}, ${cityCode}, ${node}, ${force}}) with enable=${enabled}, timeout=300, tag="中国移动签到（手动测试）", img_url="checkmark.circle.system"
