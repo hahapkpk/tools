@@ -1,0 +1,16 @@
+#!name=华医网学习加速
+#!desc=掌上华医(91huayi)课件倍速/进度条解锁/人脸提示屏蔽 + 学习心跳重放
+#!author=Seagull
+#!category=工具
+#!homepage=https://github.com/hahapkpk/tools/tree/main/huayi-loon
+#!icon=https://cdn.91huayi.com/hywupload/ZSHY/zshy_gaiban/rec_channel/channel_icon_v2/cme.png
+
+[Script]
+http-request ^https?:\/\/api\.91huayi\.com\/zshy\/common\/v1\/VideoPlayLog\/insertStudyProcess script-path=https://raw.githubusercontent.com/hahapkpk/tools/main/huayi-loon/91huayi-speed.js, requires-body=true, max-size=-1, timeout=60
+http-response ^https?:\/\/api\.91huayi\.com\/zshy\/cme\/v1\/CourseInfo\/getCourseWareControl script-path=https://raw.githubusercontent.com/hahapkpk/tools/main/huayi-loon/91huayi-speed.js, requires-body=true, max-size=-1, timeout=60
+http-response ^https?:\/\/api\.91huayi\.com\/zshy\/cme\/v1\/CourseInfo\/getCourseInfo script-path=https://raw.githubusercontent.com/hahapkpk/tools/main/huayi-loon/91huayi-speed.js, requires-body=true, max-size=-1, timeout=60
+http-response ^https?:\/\/cmeauxiliary\.91huayi\.com\/courseWare\/getCourseWareIsPlay script-path=https://raw.githubusercontent.com/hahapkpk/tools/main/huayi-loon/91huayi-speed.js, requires-body=true, max-size=-1, timeout=60
+http-response ^https?:\/\/xkjs\.91huayi\.com\/siteserver202406111\/checkEducationWorkComplete script-path=https://raw.githubusercontent.com/hahapkpk/tools/main/huayi-loon/91huayi-speed.js, requires-body=true, max-size=-1, timeout=60
+
+[MITM]
+hostname = api.91huayi.com, cmeauxiliary.91huayi.com, xkjs.91huayi.com
