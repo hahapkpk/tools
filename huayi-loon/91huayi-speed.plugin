@@ -6,11 +6,11 @@
 #!icon=https://cdn.91huayi.com/hywupload/ZSHY/zshy_gaiban/rec_channel/channel_icon_v2/cme.png
 
 [Script]
-http-request ^https?:\/\/api\.91huayi\.com\/zshy\/common\/v1\/VideoPlayLog\/insertStudyProcess script-path=https://raw.githubusercontent.com/hahapkpk/tools/main/huayi-loon/91huayi-speed.js, requires-body=true, max-size=-1, timeout=60
-http-response ^https?:\/\/api\.91huayi\.com\/zshy\/cme\/v1\/CourseInfo\/getCourseWareControl script-path=https://raw.githubusercontent.com/hahapkpk/tools/main/huayi-loon/91huayi-speed.js, requires-body=true, max-size=-1, timeout=60
-http-response ^https?:\/\/api\.91huayi\.com\/zshy\/cme\/v1\/CourseInfo\/getCourseInfo script-path=https://raw.githubusercontent.com/hahapkpk/tools/main/huayi-loon/91huayi-speed.js, requires-body=true, max-size=-1, timeout=60
-http-response ^https?:\/\/cmeauxiliary\.91huayi\.com\/courseWare\/getCourseWareIsPlay script-path=https://raw.githubusercontent.com/hahapkpk/tools/main/huayi-loon/91huayi-speed.js, requires-body=true, max-size=-1, timeout=60
-http-response ^https?:\/\/xkjs\.91huayi\.com\/siteserver202406111\/checkEducationWorkComplete script-path=https://raw.githubusercontent.com/hahapkpk/tools/main/huayi-loon/91huayi-speed.js, requires-body=true, max-size=-1, timeout=60
+http-request ^https?:\/\/api\.91huayi\.com\/zshy\/common\/v1\/VideoPlayLog\/insertStudyProcess script-path=https://cdn.jsdelivr.net/gh/hahapkpk/tools@main/huayi-loon/91huayi-speed.js, requires-body=true, max-size=-1, timeout=60
+http-response ^https?:\/\/api\.91huayi\.com\/zshy\/cme\/v1\/CourseInfo\/getCourseWareControl script-path=https://cdn.jsdelivr.net/gh/hahapkpk/tools@main/huayi-loon/91huayi-speed.js, requires-body=true, max-size=-1, timeout=60
+http-response ^https?:\/\/api\.91huayi\.com\/zshy\/cme\/v1\/CourseInfo\/getCourseInfo script-path=https://cdn.jsdelivr.net/gh/hahapkpk/tools@main/huayi-loon/91huayi-speed.js, requires-body=true, max-size=-1, timeout=60
+http-response ^https?:\/\/cmeauxiliary\.91huayi\.com\/courseWare\/getCourseWareIsPlay script-path=https://cdn.jsdelivr.net/gh/hahapkpk/tools@main/huayi-loon/91huayi-speed.js, requires-body=true, max-size=-1, timeout=60
+http-response ^https?:\/\/xkjs\.91huayi\.com\/siteserver202406111\/checkEducationWorkComplete script-path=https://cdn.jsdelivr.net/gh/hahapkpk/tools@main/huayi-loon/91huayi-speed.js, requires-body=true, max-size=-1, timeout=60
 
 [MITM]
 hostname = api.91huayi.com, cmeauxiliary.91huayi.com, xkjs.91huayi.com
