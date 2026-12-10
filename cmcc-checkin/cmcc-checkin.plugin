@@ -1,5 +1,5 @@
 #!name = 中国移动每日签到
-#!desc = 每天 07:00 自动为中国移动 APP 签到。自动抓取登录凭据与 App 会话并保活，jwt/token 自动轮换。
+#!desc = 每天 07:00 自动为中国移动 APP 签到。自动抓取登录凭据、省份城市、活动与签到接口并保活，jwt/token 自动轮换。
 #!author = hahapkpk
 #!homepage = https://github.com/hahapkpk/tools
 #!date = 2026-12-10
@@ -13,8 +13,10 @@ jwtToken = input,"",type=string,tag=JWT令牌,desc=从抓包 appTokenLogin 请�
 token = input,"",type=string,tag=Token,desc=从抓包 appTokenLogin 请求体复制 token
 yx = input,"",type=string,tag=YX,desc=签到页 URL 中的 yx 参数
 userCheckId = input,"",type=string,tag=UserCheckId,desc=从抓包 appTokenLogin 请求体复制 userCheckId
-provinceCode = input,"270",type=string,tag=省份代码,desc=默认 270（湖北）
-cityCode = input,"0712",type=string,tag=城市代码,desc=默认 0712（孝感）
+provinceCode = input,"",type=string,tag=省份代码,desc=留空自动抓取，抓取失败时手工填写
+cityCode = input,"",type=string,tag=城市代码,desc=留空自动抓取，抓取失败时手工填写
+activityId = input,"",type=string,tag=活动ID,desc=留空自动抓取，抓取失败时填签到页 qwhdmark 后的数字
+channelId = input,"",type=string,tag=渠道ID,desc=留空自动抓取，抓取失败时填签到页 URL 的 channelId
 node = input,"DIRECT",type=string,tag=代理节点,desc=DIRECT 或 Loon 节点名
 cronExpression = input,"0 7 * * *",type=string,tag=执行时间,desc=5 段 Cron，默认每天 07:00
 keepaliveCron = input,"*/10 * * * *",type=string,tag=保活时间,desc=5 段 Cron，默认每 10 分钟刷新一次 App 会话
@@ -23,11 +25,12 @@ enabled = switch,true,type=boolean,tag=启用
 force = switch,false,type=boolean,tag=强制覆盖凭据,desc=更新凭据后如未生效，打开一次
 
 [Script]
-cron ${cronExpression} then script("https://cdn.jsdelivr.net/gh/hahapkpk/tools@85b0ec9/cmcc-checkin/cmcc-checkin.loon.js", {${jwtToken}, ${token}, ${yx}, ${userCheckId}, ${provinceCode}, ${cityCode}, ${node}, ${force}}) with enable=${enabled}, timeout=300, tag="中国移动签到"
-generic then script("https://cdn.jsdelivr.net/gh/hahapkpk/tools@85b0ec9/cmcc-checkin/cmcc-checkin.loon.js", {${jwtToken}, ${token}, ${yx}, ${userCheckId}, ${provinceCode}, ${cityCode}, ${node}, ${force}}) with enable=${enabled}, timeout=300, tag="中国移动签到（手动测试）", img_url="checkmark.circle.system"
-cron ${keepaliveCron} then script("https://cdn.jsdelivr.net/gh/hahapkpk/tools@85b0ec9/cmcc-checkin/cmcc-keepalive.loon.js", {${node}}) with enable=${keepaliveEnabled}, timeout=60, tag="中国移动会话保活"
-http-request ^https?://client\.app\.coc\.10086\.cn/ script-path=https://cdn.jsdelivr.net/gh/hahapkpk/tools@85b0ec9/cmcc-checkin/cmcc-capture.loon.js, requires-body=true, timeout=30, tag="中国移动会话抓取"
-http-request ^https?://wx\.10086\.cn/qwhdsso/appTokenLogin script-path=https://cdn.jsdelivr.net/gh/hahapkpk/tools@85b0ec9/cmcc-checkin/cmcc-capture.loon.js, requires-body=true, timeout=20, tag="中国移动登录凭据抓取"
+cron ${cronExpression} then script("https://cdn.jsdelivr.net/gh/hahapkpk/tools@63b7a57/cmcc-checkin/cmcc-checkin.loon.js", {${jwtToken}, ${token}, ${yx}, ${userCheckId}, ${provinceCode}, ${cityCode}, ${activityId}, ${channelId}, ${node}, ${force}}) with enable=${enabled}, timeout=300, tag="中国移动签到"
+generic then script("https://cdn.jsdelivr.net/gh/hahapkpk/tools@63b7a57/cmcc-checkin/cmcc-checkin.loon.js", {${jwtToken}, ${token}, ${yx}, ${userCheckId}, ${provinceCode}, ${cityCode}, ${activityId}, ${channelId}, ${node}, ${force}}) with enable=${enabled}, timeout=300, tag="中国移动签到（手动测试）", img_url="checkmark.circle.system"
+cron ${keepaliveCron} then script("https://cdn.jsdelivr.net/gh/hahapkpk/tools@63b7a57/cmcc-checkin/cmcc-keepalive.loon.js", {${node}}) with enable=${keepaliveEnabled}, timeout=60, tag="中国移动会话保活"
+http-request ^https?://client\.app\.coc\.10086\.cn/ script-path=https://cdn.jsdelivr.net/gh/hahapkpk/tools@63b7a57/cmcc-checkin/cmcc-capture.loon.js, requires-body=true, timeout=30, tag="中国移动会话抓取"
+http-request ^https?://wx\.10086\.cn/qwhdsso/appTokenLogin script-path=https://cdn.jsdelivr.net/gh/hahapkpk/tools@63b7a57/cmcc-checkin/cmcc-capture.loon.js, requires-body=true, timeout=20, tag="中国移动登录凭据抓取"
+http-request ^https?://wx\.10086\.cn/qwhdhub/api/mark/mark\d+/domark script-path=https://cdn.jsdelivr.net/gh/hahapkpk/tools@63b7a57/cmcc-checkin/cmcc-capture.loon.js, requires-body=true, timeout=20, tag="中国移动签到接口抓取"
 
 [MITM]
 hostname = client.app.coc.10086.cn, wx.10086.cn
