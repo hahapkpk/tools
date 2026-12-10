@@ -14,6 +14,7 @@ function assert(condition, message) {
 function run(request, initialStore) {
   const store = Object.assign({}, initialStore || {});
   const writes = [];
+  const notifications = [];
   let doneResult = null;
   let doneCount = 0;
 
@@ -35,6 +36,11 @@ function run(request, initialStore) {
       doneResult = result;
       doneCount += 1;
     },
+    $notification: {
+      post(title, subtitle, body) {
+        notifications.push({ title, subtitle, body });
+      },
+    },
     console: { log() {} },
     TextDecoder,
     TextEncoder,
@@ -53,7 +59,7 @@ function run(request, initialStore) {
     filename: "cmcc-capture.loon.js",
   });
 
-  return { store, writes, doneResult, doneCount };
+  return { store, writes, notifications, doneResult, doneCount };
 }
 
 function loginRequest(overrides) {
@@ -417,6 +423,74 @@ function runCheckinActivityUrlTest() {
   );
 }
 
+function runCheckinStatusTest() {
+  const checkinSource = fs.readFileSync(
+    path.join(__dirname, "cmcc-checkin.loon.js"),
+    "utf8"
+  );
+  const notifications = [];
+  const store = { cmcc_session_token: "token-only" };
+  const sandbox = {
+    $argument: {},
+    $persistentStore: {
+      read(key) {
+        return Object.prototype.hasOwnProperty.call(store, key)
+          ? store[key]
+          : null;
+      },
+      write(value, key) {
+        store[key] = String(value);
+        return true;
+      },
+    },
+    $httpClient: {
+      get() {
+        throw new Error("no request should be sent");
+      },
+      post() {
+        throw new Error("no request should be sent");
+      },
+    },
+    $notification: {
+      post(title, subtitle, body) {
+        notifications.push({ title, subtitle, body });
+      },
+    },
+    $done() {},
+    console: { log() {} },
+    setTimeout,
+    Date,
+    Math,
+    JSON,
+    String,
+    Number,
+    Object,
+    RegExp,
+    Error,
+    encodeURIComponent,
+    decodeURIComponent,
+    escape,
+    TextDecoder,
+    TextEncoder,
+    Uint8Array,
+    ArrayBuffer,
+  };
+  vm.runInNewContext(checkinSource, sandbox, {
+    filename: "cmcc-checkin.loon.js",
+  });
+  assert(
+    notifications.length === 1,
+    "missing credentials should send one failure notification"
+  );
+  const body = notifications[0].body;
+  assert(
+    body.indexOf("yx: 缺失") >= 0 &&
+      body.indexOf("userCheckId: 缺失") >= 0 &&
+      body.indexOf("token: 已获取") >= 0,
+    "failure notification should list which credentials are missing"
+  );
+}
+
 runLoginTest();
 runCookieYxTest();
 runUrlYxTest();
@@ -431,5 +505,6 @@ runRefreshSessionTest();
 runUnrelatedTest();
 runStorageContractTest();
 runCheckinActivityUrlTest();
+runCheckinStatusTest();
 
-console.log("capture mock tests passed: 13 scenarios + storage contract");
+console.log("capture mock tests passed: 14 scenarios + storage contract");

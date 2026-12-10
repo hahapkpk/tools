@@ -280,6 +280,26 @@ function applySecret(field, storeKey, argKey, arg, settings, force) {
   }
 }
 
+function fieldState(value) {
+  var text = toText(value);
+  if (!text) return "缺失";
+  return "已获取(" + text.length + "位)";
+}
+
+function settingsStatus(settings) {
+  return [
+    "jwtToken: " + fieldState(settings.jwtToken),
+    "token: " + fieldState(settings.token),
+    "yx: " + fieldState(settings.yx),
+    "userCheckId: " + fieldState(settings.userCheckId),
+    "省份: " + (toText(settings.provinceCode) || "缺失"),
+    "城市: " + (toText(settings.cityCode) || "缺失"),
+    "活动ID: " + (toText(settings.activityId) || "缺失"),
+    "渠道ID: " + (toText(settings.channelId) || "缺失"),
+    "签到接口: " + (toText(settings.domarkUrl) || "缺失"),
+  ].join("\n");
+}
+
 function loadSettings(argument) {
   var arg = parseArgument(argument);
   var directFields = [
@@ -351,9 +371,7 @@ function loadSettings(argument) {
   applySecret("jwtToken", KEY_JWT, KEY_ARG_JWT, arg, settings, force);
   applySecret("token", KEY_TOKEN, KEY_ARG_TOKEN, arg, settings, force);
 
-  if (arg && Object.keys(arg).length) {
-    log("settings loaded");
-  }
+  log("凭据状态\n" + settingsStatus(settings));
   return settings;
 }
 
@@ -739,13 +757,15 @@ function main() {
   if (!settings.jwtToken && !settings.token) {
     return fail(
       "配置",
-      "缺少 jwtToken/token，请填写参数或先打开中国移动 App 抓取会话"
+      "缺少 jwtToken/token，请填写参数或先打开中国移动 App 抓取会话",
+      settingsStatus(settings)
     );
   }
   if (!settings.yx || !settings.userCheckId) {
     return fail(
       "配置",
-      "缺少 yx/userCheckId，请在 Loon 插件参数中填写"
+      "缺少 yx/userCheckId，请退出中国移动 App 重新登录抓取，或在插件参数中填写",
+      settingsStatus(settings)
     );
   }
   var date = today();

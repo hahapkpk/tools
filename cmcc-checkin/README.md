@@ -56,6 +56,8 @@
 ## 说明
 
 - 凭据只保存在本机 Loon 的 `$persistentStore`，不会写入仓库。
+- 运行“手动测试”时，Loon 日志和失败通知会显示 `jwtToken`、`token`、`yx`、`userCheckId`、省份、城市、活动、渠道、签到接口的状态（已获取/缺失），不会显示完整令牌。
+- Loon 没有向插件参数输入框回写数据的接口；想查看实际保存的值，可在 Loon 的“数据持久化”页面查看 `cmcc_` 开头的键值。
 - `jwtToken` 每次登录会轮换，脚本会自动保存新值；插件参数里的旧值不会覆盖新值，除非你修改参数或打开 `force`。
 - 登录顺序是 jwt → token → refreshSession 后续期 token；旧 jwt 过期不会直接导致签到失败。
 - `cmcc-keepalive.loon.js` 每 10 分钟重放一次 App 的 `refreshSession`，保持 App 会话不过夜失效；若手机长期关机或 App 被卸载重装，需要重新打开 App 抓一次。
