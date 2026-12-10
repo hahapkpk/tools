@@ -260,7 +260,11 @@ function applySecret(field, storeKey, argKey, arg, settings, force) {
   var incoming = toText(arg[field]);
   if (!incoming) return;
   var lastArgument = readStore(argKey);
-  if (force || !settings[field] || incoming !== lastArgument) {
+  if (
+    force ||
+    !settings[field] ||
+    (lastArgument && incoming !== lastArgument)
+  ) {
     settings[field] = incoming;
     writeStore(storeKey, incoming);
     writeStore(argKey, incoming);
