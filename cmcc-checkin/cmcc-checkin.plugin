@@ -23,11 +23,11 @@ enabled = switch,true,type=boolean,tag=启用
 force = switch,false,type=boolean,tag=强制覆盖凭据,desc=更新凭据后如未生效，打开一次
 
 [Script]
-cron ${cronExpression} then script("https://cdn.jsdelivr.net/gh/hahapkpk/tools@main/cmcc-checkin/cmcc-checkin.loon.js", {${jwtToken}, ${token}, ${yx}, ${userCheckId}, ${provinceCode}, ${cityCode}, ${node}, ${force}}) with enable=${enabled}, timeout=300, tag="中国移动签到"
-generic then script("https://cdn.jsdelivr.net/gh/hahapkpk/tools@main/cmcc-checkin/cmcc-checkin.loon.js", {${jwtToken}, ${token}, ${yx}, ${userCheckId}, ${provinceCode}, ${cityCode}, ${node}, ${force}}) with enable=${enabled}, timeout=300, tag="中国移动签到（手动测试）", img_url="checkmark.circle.system"
-cron ${keepaliveCron} then script("https://cdn.jsdelivr.net/gh/hahapkpk/tools@main/cmcc-checkin/cmcc-keepalive.loon.js", {${node}}) with enable=${keepaliveEnabled}, timeout=60, tag="中国移动会话保活"
-http-request ^https?://client\.app\.coc\.10086\.cn/ script-path=https://cdn.jsdelivr.net/gh/hahapkpk/tools@main/cmcc-checkin/cmcc-capture.loon.js, requires-body=true, timeout=30, tag="中国移动会话抓取"
-http-request ^https?://wx\.10086\.cn/qwhdsso/appTokenLogin script-path=https://cdn.jsdelivr.net/gh/hahapkpk/tools@main/cmcc-checkin/cmcc-capture.loon.js, requires-body=true, timeout=20, tag="中国移动登录凭据抓取"
+cron ${cronExpression} then script("https://cdn.jsdelivr.net/gh/hahapkpk/tools@85b0ec9/cmcc-checkin/cmcc-checkin.loon.js", {${jwtToken}, ${token}, ${yx}, ${userCheckId}, ${provinceCode}, ${cityCode}, ${node}, ${force}}) with enable=${enabled}, timeout=300, tag="中国移动签到"
+generic then script("https://cdn.jsdelivr.net/gh/hahapkpk/tools@85b0ec9/cmcc-checkin/cmcc-checkin.loon.js", {${jwtToken}, ${token}, ${yx}, ${userCheckId}, ${provinceCode}, ${cityCode}, ${node}, ${force}}) with enable=${enabled}, timeout=300, tag="中国移动签到（手动测试）", img_url="checkmark.circle.system"
+cron ${keepaliveCron} then script("https://cdn.jsdelivr.net/gh/hahapkpk/tools@85b0ec9/cmcc-checkin/cmcc-keepalive.loon.js", {${node}}) with enable=${keepaliveEnabled}, timeout=60, tag="中国移动会话保活"
+http-request ^https?://client\.app\.coc\.10086\.cn/ script-path=https://cdn.jsdelivr.net/gh/hahapkpk/tools@85b0ec9/cmcc-checkin/cmcc-capture.loon.js, requires-body=true, timeout=30, tag="中国移动会话抓取"
+http-request ^https?://wx\.10086\.cn/qwhdsso/appTokenLogin script-path=https://cdn.jsdelivr.net/gh/hahapkpk/tools@85b0ec9/cmcc-checkin/cmcc-capture.loon.js, requires-body=true, timeout=20, tag="中国移动登录凭据抓取"
 
 [MITM]
 hostname = client.app.coc.10086.cn, wx.10086.cn
