@@ -34,8 +34,13 @@ function main() {
     var headers = $request.headers || {};
     var cookie = headerValue(headers, "cookie");
     if (cookie && cookie.indexOf("JSESSIONID=") >= 0) {
-      $persistentStore.write(cookie, "cmcc_refresh_cookie");
-      $persistentStore.write(cookie, "cmcc_session_token");
+      var existing =
+        $persistentStore.read("cmcc_session_token") || "";
+      var complete = cookie.indexOf("ticketID=") >= 0;
+      if (!existing || complete) {
+        $persistentStore.write(cookie, "cmcc_refresh_cookie");
+        $persistentStore.write(cookie, "cmcc_session_token");
+      }
     }
     if (
       url.indexOf("/biz-orange/DN/refreshSession") >= 0
