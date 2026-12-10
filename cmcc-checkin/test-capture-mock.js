@@ -1,0 +1,258 @@
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+
+const source = fs.readFileSync(
+  path.join(__dirname, "cmcc-capture.loon.js"),
+  "utf8"
+);
+
+function assert(condition, message) {
+  if (!condition) throw new Error("ASSERT FAILED: " + message);
+}
+
+function run(request, initialStore) {
+  const store = Object.assign({}, initialStore || {});
+  const writes = [];
+  let doneResult = null;
+  let doneCount = 0;
+
+  const sandbox = {
+    $request: request,
+    $persistentStore: {
+      read(key) {
+        return Object.prototype.hasOwnProperty.call(store, key)
+          ? store[key]
+          : null;
+      },
+      write(value, key) {
+        store[key] = String(value);
+        writes.push(key);
+        return true;
+      },
+    },
+    $done(result) {
+      doneResult = result;
+      doneCount += 1;
+    },
+    console: { log() {} },
+    TextDecoder,
+    TextEncoder,
+    Uint8Array,
+    ArrayBuffer,
+    JSON,
+    String,
+    Object,
+    RegExp,
+    Error,
+    decodeURIComponent,
+    escape,
+  };
+
+  vm.runInNewContext(source, sandbox, {
+    filename: "cmcc-capture.loon.js",
+  });
+
+  return { store, writes, doneResult, doneCount };
+}
+
+function loginRequest(overrides) {
+  const body = Object.assign(
+    {
+      jwtToken: "jwt-from-app",
+      token: "token-from-app",
+      userCheckId: "user-check-from-app",
+      provinceCode: "270",
+      cityCode: "0712",
+      carrierOperator: "CMCC",
+    },
+    overrides || {}
+  );
+  return {
+    url: "https://wx.10086.cn/qwhdsso/appTokenLogin?sid=test-sid",
+    method: "POST",
+    headers: {
+      Referer:
+        "https://wx.10086.cn/qwhdhub/qwhdmark/1021122301?channelId=P00000132551&yx=1021122301",
+      Cookie: "JSESSIONID=test-cookie",
+    },
+    body: JSON.stringify(body),
+  };
+}
+
+function runLoginTest() {
+  const result = run(loginRequest());
+  assert(result.doneCount === 1, "appTokenLogin should call $done once");
+  assert(
+    JSON.stringify(result.doneResult) === "{}",
+    "appTokenLogin should keep request unchanged"
+  );
+  assert(
+    result.store.cmcc_jwt_token === "jwt-from-app",
+    "jwtToken should be stored"
+  );
+  assert(
+    result.store.cmcc_session_token === "token-from-app",
+    "body token should override cookie token"
+  );
+  assert(
+    result.store.cmcc_user_check_id === "user-check-from-app",
+    "userCheckId should be stored"
+  );
+  assert(
+    result.store.cmcc_yx === "1021122301",
+    "yx should come from Referer"
+  );
+  assert(
+    result.store.cmcc_province_code === "270",
+    "provinceCode should be stored"
+  );
+  assert(
+    result.store.cmcc_city_code === "0712",
+    "cityCode should be stored"
+  );
+}
+
+function runCookieYxTest() {
+  const request = loginRequest();
+  request.headers.Referer = "https://wx.10086.cn/";
+  request.headers.Cookie = "yx=cookie-yx; JSESSIONID=test-cookie";
+  const result = run(request);
+  assert(
+    result.store.cmcc_yx === "cookie-yx",
+    "yx should fall back to Cookie"
+  );
+}
+
+function runUrlYxTest() {
+  const request = loginRequest();
+  request.url =
+    "https://wx.10086.cn/qwhdsso/appTokenLogin?sid=test&yx=url-yx";
+  request.headers.Referer = "https://wx.10086.cn/";
+  delete request.headers.Cookie;
+  const result = run(request);
+  assert(
+    result.store.cmcc_yx === "url-yx",
+    "yx should fall back to request URL"
+  );
+}
+
+function runUint8BodyTest() {
+  const request = loginRequest();
+  request.body = new TextEncoder().encode(request.body);
+  const result = run(request);
+  assert(
+    result.store.cmcc_jwt_token === "jwt-from-app",
+    "Uint8Array body should be decoded"
+  );
+}
+
+function runEmptyBodyProtectionTest() {
+  const initial = {
+    cmcc_jwt_token: "existing-jwt",
+    cmcc_session_token: "existing-token",
+    cmcc_user_check_id: "existing-user",
+    cmcc_yx: "existing-yx",
+  };
+  const request = loginRequest();
+  request.body = JSON.stringify({
+    jwtToken: "",
+    token: "",
+    userCheckId: "",
+    provinceCode: "",
+    cityCode: "",
+  });
+  request.headers.Referer = "https://wx.10086.cn/";
+  delete request.headers.Cookie;
+  const result = run(request, initial);
+  assert(
+    result.store.cmcc_jwt_token === "existing-jwt" &&
+      result.store.cmcc_session_token === "existing-token" &&
+      result.store.cmcc_user_check_id === "existing-user" &&
+      result.store.cmcc_yx === "existing-yx",
+    "empty captured values must not overwrite existing values"
+  );
+}
+
+function runRefreshSessionTest() {
+  const body = JSON.stringify({
+    payload: "x".repeat(200),
+    template: "refresh-template",
+  });
+  const result = run({
+    url:
+      "https://client.app.coc.10086.cn/biz-orange/DN/refreshSession",
+    method: "POST",
+    headers: {
+      Cookie: "JSESSIONID=test-cookie; ticketID=test-ticket",
+      xs: "test-xs",
+      "x-qen": "14",
+      "User-Agent": "test-agent",
+    },
+    body,
+  });
+  assert(
+    result.store.cmcc_refresh_body === body,
+    "refreshSession body should be stored"
+  );
+  assert(
+    result.store.cmcc_refresh_url.indexOf("refreshSession") >= 0,
+    "refreshSession URL should be stored"
+  );
+  assert(
+    result.store.cmcc_refresh_xs === "test-xs",
+    "refreshSession xs should be stored"
+  );
+  assert(
+    result.store.cmcc_refresh_ua === "test-agent",
+    "refreshSession User-Agent should be stored"
+  );
+}
+
+function runUnrelatedTest() {
+  const result = run({
+    url: "https://example.com/other",
+    headers: {},
+    body: "",
+  });
+  assert(
+    result.writes.length === 0,
+    "unrelated requests must not write persistentStore"
+  );
+  assert(
+    JSON.stringify(result.doneResult) === "{}",
+    "unrelated requests should pass through"
+  );
+}
+
+function runStorageContractTest() {
+  const checkinSource = fs.readFileSync(
+    path.join(__dirname, "cmcc-checkin.loon.js"),
+    "utf8"
+  );
+  const expected = [
+    ["KEY_JWT", "cmcc_jwt_token"],
+    ["KEY_TOKEN", "cmcc_session_token"],
+    ["KEY_YX", "cmcc_yx"],
+    ["KEY_CHECK_ID", "cmcc_user_check_id"],
+    ["KEY_PROVINCE", "cmcc_province_code"],
+    ["KEY_CITY", "cmcc_city_code"],
+  ];
+  for (const [name, key] of expected) {
+    assert(
+      checkinSource.includes(`var ${name} = "${key}";`),
+      `check-in script should read ${key}`
+    );
+  }
+}
+
+runLoginTest();
+runCookieYxTest();
+runUrlYxTest();
+runUint8BodyTest();
+runEmptyBodyProtectionTest();
+runRefreshSessionTest();
+runUnrelatedTest();
+runStorageContractTest();
+
+console.log("capture mock tests passed: 7 scenarios + storage contract");

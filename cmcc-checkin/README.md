@@ -13,26 +13,36 @@
 
 ## 首次配置
 
-安装插件后，在插件参数中填写：
+安装插件后，先信任 Loon 证书，并保持 MITM 开启。打开一次中国移动 App 的登录页或签到页，`cmcc-capture.loon.js` 会自动抓取 `appTokenLogin` 请求，把以下四项写入 Loon 的 `$persistentStore`，**不需要手工填写**：
+
+| 自动抓取项 | 来源 |
+| --- | --- |
+| `jwtToken` | `appTokenLogin` 请求体 |
+| `token` | `appTokenLogin` 请求体 |
+| `yx` | `Referer`、请求 URL 或 Cookie 中的 `yx` |
+| `userCheckId` | `appTokenLogin` 请求体 |
+
+插件参数里仍保留手工填写入口，作为抓取失败时的回退：
 
 | 参数 | 说明 |
 | --- | --- |
-| `jwtToken` | 抓包 `appTokenLogin` 请求体中的 `jwtToken` |
-| `token` | 抓包 `appTokenLogin` 请求体中的 `token` |
-| `yx` | 签到页 URL 中的 `yx` 参数 |
-| `userCheckId` | 抓包 `appTokenLogin` 请求体中的 `userCheckId` |
+| `jwtToken` | 可留空；自动抓取失败时填 `appTokenLogin` 请求体中的 `jwtToken` |
+| `token` | 可留空；自动抓取失败时填 `appTokenLogin` 请求体中的 `token` |
+| `yx` | 可留空；自动抓取失败时填签到页 URL 中的 `yx` 参数 |
+| `userCheckId` | 可留空；自动抓取失败时填 `appTokenLogin` 请求体中的 `userCheckId` |
 | `provinceCode` | 默认 `270`（湖北） |
 | `cityCode` | 默认 `0712`（孝感） |
 | `node` | 默认 `DIRECT`；也可填 Loon 节点名 |
 | `cronExpression` | 默认 `0 7 * * *`，即每天 07:00 |
 | `keepaliveCron` | 默认 `*/10 * * * *`，即每 10 分钟刷新一次 App 会话 |
 | `keepaliveEnabled` | 默认开启；关闭后不再自动保活 |
+| `captureLogin` | 默认开启；打开中国移动 App 时自动抓取登录四项。若 App 登录异常，可关闭后手工填写 |
 | `enabled` | 启用开关 |
 | `force` | 更新凭据后如未生效，打开一次再运行 |
 
-保存后，先打开一次中国移动 App，让 `cmcc-capture.loon.js` 自动保存最新的 `refreshSession` 请求体和 Cookie；然后在 Loon 的脚本列表里点“中国移动签到（手动测试）”运行一次。今天已经签到过时，通知会显示“今日已签到”；次日 07:00 的定时任务会显示“签到成功”。
+保存后，打开一次中国移动 App 的登录页或签到页，让脚本保存 `appTokenLogin` 四项和 `refreshSession` 模板；然后在 Loon 的脚本列表里点“中国移动签到（手动测试）”运行一次。今天已经签到过时，通知会显示“今日已签到”；次日 07:00 的定时任务会显示“签到成功”。
 
-`cmcc-capture.loon.js` 依赖 Loon 的 HTTPS 解密：请在 Loon 中安装并信任证书，且保持 `client.app.coc.10086.cn` 的 MITM 开关开启。若该 App 有证书固定导致抓不到，可直接填写插件里的 `jwtToken`、`token` 作为回退。
+`cmcc-capture.loon.js` 依赖 Loon 的 HTTPS 解密：请在 Loon 中安装并信任证书，且保持 `client.app.coc.10086.cn` 和 `wx.10086.cn` 的 MITM 开关开启。若该 App 有证书固定导致抓不到，可关闭 `captureLogin`，并手工填写插件里的 `jwtToken`、`token`、`yx`、`userCheckId` 作为回退。
 
 ## 说明
 
