@@ -148,6 +148,15 @@ function captureLogin(url, headers, cookie) {
   var yx = queryValue(headerValue(headers, "referer"), "yx");
   if (!yx) yx = queryValue(url, "yx");
   if (!yx) yx = cookieValue(cookie, "yx");
+  if (!yx && data.yx) yx = String(data.yx);
+  if (!yx && data.actUrl) {
+    var actUrl = String(data.actUrl);
+    yx = queryValue(actUrl, "yx");
+    if (!yx) {
+      var match = /\/qwhdmark\/([^\/?#&]+)/.exec(actUrl);
+      if (match) yx = match[1];
+    }
+  }
   if (writeValue("cmcc_yx", yx)) stored.push("yx");
 
   console.log(

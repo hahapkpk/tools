@@ -137,6 +137,21 @@ function runUrlYxTest() {
   );
 }
 
+function runBodyYxTest() {
+  const request = loginRequest();
+  const body = JSON.parse(request.body);
+  body.actUrl =
+    "https://wx.10086.cn/qwhdhub/qwhdmark/body-yx?channelId=P00000132551";
+  request.body = JSON.stringify(body);
+  request.headers.Referer = "https://wx.10086.cn/";
+  delete request.headers.Cookie;
+  const result = run(request);
+  assert(
+    result.store.cmcc_yx === "body-yx",
+    "yx should fall back to actUrl in the request body"
+  );
+}
+
 function runUint8BodyTest() {
   const request = loginRequest();
   request.body = new TextEncoder().encode(request.body);
@@ -249,10 +264,11 @@ function runStorageContractTest() {
 runLoginTest();
 runCookieYxTest();
 runUrlYxTest();
+runBodyYxTest();
 runUint8BodyTest();
 runEmptyBodyProtectionTest();
 runRefreshSessionTest();
 runUnrelatedTest();
 runStorageContractTest();
 
-console.log("capture mock tests passed: 7 scenarios + storage contract");
+console.log("capture mock tests passed: 8 scenarios + storage contract");
