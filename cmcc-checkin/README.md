@@ -6,7 +6,7 @@
 
 在 Loon → 配置 → 插件 → 添加插件，填入以下任一地址：
 
-- jsDelivr 固定版本（推荐，避免 CDN 缓存）：`https://cdn.jsdelivr.net/gh/hahapkpk/tools@e390c27/cmcc-checkin/cmcc-checkin.plugin`
+- jsDelivr 固定版本（推荐，避免 CDN 缓存）：`https://cdn.jsdelivr.net/gh/hahapkpk/tools@4a8035b/cmcc-checkin/cmcc-checkin.plugin`
 - jsDelivr：`https://cdn.jsdelivr.net/gh/hahapkpk/tools@main/cmcc-checkin/cmcc-checkin.plugin`
 - GitHub raw：`https://raw.githubusercontent.com/hahapkpk/tools/main/cmcc-checkin/cmcc-checkin.plugin`
 
