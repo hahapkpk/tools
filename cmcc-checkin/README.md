@@ -36,13 +36,12 @@
 | `cronExpression` | 默认 `0 7 * * *`，即每天 07:00 |
 | `keepaliveCron` | 默认 `*/10 * * * *`，即每 10 分钟刷新一次 App 会话 |
 | `keepaliveEnabled` | 默认开启；关闭后不再自动保活 |
-| `captureLogin` | 默认开启；打开中国移动 App 时自动抓取登录四项。若 App 登录异常，可关闭后手工填写 |
 | `enabled` | 启用开关 |
 | `force` | 更新凭据后如未生效，打开一次再运行 |
 
 保存后，打开一次中国移动 App 的登录页或签到页，让脚本保存 `appTokenLogin` 四项和 `refreshSession` 模板；然后在 Loon 的脚本列表里点“中国移动签到（手动测试）”运行一次。今天已经签到过时，通知会显示“今日已签到”；次日 07:00 的定时任务会显示“签到成功”。
 
-`cmcc-capture.loon.js` 依赖 Loon 的 HTTPS 解密：请在 Loon 中安装并信任证书，且保持 `client.app.coc.10086.cn` 和 `wx.10086.cn` 的 MITM 开关开启。若该 App 有证书固定导致抓不到，可关闭 `captureLogin`，并手工填写插件里的 `jwtToken`、`token`、`yx`、`userCheckId` 作为回退。
+`cmcc-capture.loon.js` 依赖 Loon 的 HTTPS 解密：请在 Loon 中安装并信任证书，且保持 `client.app.coc.10086.cn` 和 `wx.10086.cn` 的 MITM 开关开启。若该 App 有证书固定导致抓不到，可手工填写插件里的 `jwtToken`、`token`、`yx`、`userCheckId` 作为回退。
 
 ## 说明
 
