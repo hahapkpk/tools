@@ -6,6 +6,7 @@
  * 说明：
  * - 通过 Loon 插件 [Argument] 传入一次抓包凭据；
  * - 凭据保存在 Loon 的 $persistentStore，之后自动复用；
+ * - 登录顺序：jwt-only → token-only；失败前会先尝试 refreshSession 续期；
  * - jwtToken 每次登录会轮换，脚本会自动写回；
  * - 依赖 Loon $httpClient 的 auto-cookie 在同一次执行内复用 Cookie。
  */
@@ -30,6 +31,12 @@ var KEY_CITY = "cmcc_city_code";
 var KEY_NODE = "cmcc_node";
 var KEY_ARG_JWT = "cmcc_arg_jwt";
 var KEY_ARG_TOKEN = "cmcc_arg_token";
+var KEY_REFRESH_URL = "cmcc_refresh_url";
+var KEY_REFRESH_BODY = "cmcc_refresh_body";
+var KEY_REFRESH_XS = "cmcc_refresh_xs";
+var KEY_REFRESH_XQEN = "cmcc_refresh_xqen";
+var KEY_REFRESH_UA = "cmcc_refresh_ua";
+var KEY_REFRESH_COOKIE = "cmcc_refresh_cookie";
 
 var finished = false;
 
@@ -181,7 +188,9 @@ function writeStore(key, value) {
 
 function request(method, options, callback, retried) {
   options.timeout = options.timeout || REQUEST_TIMEOUT;
-  options["auto-cookie"] = true;
+  if (options["auto-cookie"] === undefined) {
+    options["auto-cookie"] = true;
+  }
   options["auto-redirect"] = true;
   options.insecure = true;
   options.alpn = "h1";
@@ -261,6 +270,22 @@ function applySecret(field, storeKey, argKey, arg, settings, force) {
 
 function loadSettings(argument) {
   var arg = parseArgument(argument);
+  var directFields = [
+    "jwtToken",
+    "token",
+    "yx",
+    "userCheckId",
+    "provinceCode",
+    "cityCode",
+    "node",
+  ];
+  for (var fieldIndex = 0; fieldIndex < directFields.length; fieldIndex++) {
+    var fieldName = directFields[fieldIndex];
+    var directValue = toText($persistentStore.read(fieldName));
+    if (!toText(arg[fieldName]) && directValue) {
+      arg[fieldName] = directValue;
+    }
+  }
   var settings = {
     jwtToken: readStore(KEY_JWT),
     token: readStore(KEY_TOKEN),
@@ -270,7 +295,9 @@ function loadSettings(argument) {
     cityCode: readStore(KEY_CITY) || "0712",
     node: readStore(KEY_NODE) || "DIRECT",
   };
-  var force = toBool(arg.force);
+  var force = toBool(
+    arg.force || $persistentStore.read("force")
+  );
 
   if (toText(arg.yx)) {
     settings.yx = toText(arg.yx);
@@ -300,6 +327,79 @@ function loadSettings(argument) {
     log("settings loaded");
   }
   return settings;
+}
+
+function currentCookie() {
+  return readStore(KEY_REFRESH_COOKIE) || readStore(KEY_TOKEN);
+}
+
+function refreshSession(settings, callback) {
+  var url = readStore(KEY_REFRESH_URL);
+  var body = readStore(KEY_REFRESH_BODY);
+  var xs = readStore(KEY_REFRESH_XS);
+  var cookie = currentCookie();
+  if (!url || !body || !xs || !cookie) {
+    log("refreshSession skipped: no captured template");
+    if (callback) callback(false, "no-capture");
+    return;
+  }
+  var headers = {
+    Accept: "*/*",
+    "Accept-Encoding": "deflate",
+    "Accept-Language": "zh-Hans-CN;q=1, en-CN;q=0.9",
+    "Content-Type": "application/Json",
+    Cookie: cookie,
+    "User-Agent":
+      readStore(KEY_REFRESH_UA) ||
+      "ChinaMobile/12.5.9 (iPhone; iOS 27.2.1; Scale/3.00)",
+    "x-qen": readStore(KEY_REFRESH_XQEN) || "14",
+    xs: xs,
+    "x-sign": "00000000000000000000000000000000",
+    "x-nonce": String(
+      Math.floor(10000000 + Math.random() * 90000000)
+    ),
+    "x-token": "AAAA",
+    "x-time": String(Date.now()),
+  };
+  request(
+    "post",
+    {
+      url: url,
+      headers: headers,
+      body: body,
+      node: settings.node,
+      "auto-cookie": false,
+    },
+    function (error, response, data) {
+      if (error) {
+        log("refreshSession error: " + error);
+        if (callback) callback(false, String(error));
+        return;
+      }
+      var status = response ? Number(response.status) : 0;
+      var size = data ? Number(data.length || String(data).length) : 0;
+      var ok = status === 200 && size > 0 && size < 150;
+      log(
+        "refreshSession HTTP " +
+          status +
+          " size " +
+          size +
+          " -> " +
+          (ok ? "ok" : "check")
+      );
+      if (callback) callback(ok, status + "/" + size);
+    }
+  );
+}
+
+function step0(settings, callback) {
+  log("0/4 refreshSession");
+  refreshSession(settings, function (ok, detail) {
+    if (!ok) {
+      log("refreshSession not confirmed: " + detail);
+    }
+    callback();
+  });
 }
 
 function step1(settings, date) {
@@ -344,11 +444,10 @@ function step1(settings, date) {
   );
 }
 
-function step2(settings, date, loginUrl) {
-  log("2/4 appTokenLogin");
+function loginOnce(settings, loginUrl, jwtToken, token, callback) {
   var payload = {
-    jwtToken: settings.jwtToken,
-    token: settings.token,
+    jwtToken: jwtToken,
+    token: token,
     provinceCode: settings.provinceCode,
     cityCode: settings.cityCode,
     userCheckId: settings.userCheckId,
@@ -372,38 +471,100 @@ function step2(settings, date, loginUrl) {
       node: settings.node,
     },
     function (error, response, data) {
-      if (error) return fail("登录接口", String(error));
+      if (error) {
+        return callback({
+          ok: false,
+          reason: String(error),
+          detail: "",
+        });
+      }
       var status = response ? Number(response.status) : 0;
       var text = bodyText(data);
       var result;
       try {
         result = JSON.parse(text);
       } catch (parseError) {
-        return fail(
-          "登录接口",
-          "返回非 JSON（HTTP " + status + "）",
-          text
-        );
+        return callback({
+          ok: false,
+          reason: "返回非 JSON（HTTP " + status + "）",
+          detail: text,
+        });
       }
       if (!result || result.code !== "SUCCESS") {
-        return fail(
-          "登录接口",
-          (result && (result.msg || result.code)) || "未知错误",
-          text
-        );
+        return callback({
+          ok: false,
+          reason:
+            (result && (result.msg || result.code)) || "未知错误",
+          detail: text,
+        });
       }
-      var info = result.data || {};
-      if (!info.url) {
-        return fail("登录接口", "缺少签到页 URL", text);
-      }
-      if (info.jwt && String(info.jwt) !== settings.jwtToken) {
-        settings.jwtToken = String(info.jwt);
-        writeStore(KEY_JWT, settings.jwtToken);
-        log("jwtToken rotated and saved");
-      }
-      step3(settings, date, absoluteUrl(String(info.url)));
+      callback({
+        ok: true,
+        info: result.data || {},
+        detail: text,
+      });
     }
   );
+}
+
+function step2(settings, date, loginUrl) {
+  var attempts = [];
+  if (settings.jwtToken) {
+    attempts.push({
+      label: "jwt",
+      jwtToken: settings.jwtToken,
+      token: "",
+    });
+  }
+  if (settings.token) {
+    attempts.push({
+      label: "token",
+      jwtToken: null,
+      token: settings.token,
+    });
+  }
+  var index = 0;
+  var lastDetail = "";
+  var lastReason = "";
+
+  function next() {
+    if (index >= attempts.length) {
+      return fail(
+        "登录接口",
+        lastReason || "jwt/token 均登录失败",
+        lastDetail
+      );
+    }
+    var attempt = attempts[index++];
+    log("2/4 appTokenLogin (" + attempt.label + ")");
+    loginOnce(
+      settings,
+      loginUrl,
+      attempt.jwtToken,
+      attempt.token,
+      function (result) {
+        if (!result.ok) {
+          lastReason = result.reason;
+          lastDetail = result.detail;
+          log("login " + attempt.label + " failed: " + result.reason);
+          return next();
+        }
+        var info = result.info || {};
+        if (!info.url) {
+          return fail("登录接口", "缺少签到页 URL", result.detail);
+        }
+        if (info.jwt && String(info.jwt) !== settings.jwtToken) {
+          settings.jwtToken = String(info.jwt);
+          writeStore(KEY_JWT, settings.jwtToken);
+          log("jwtToken rotated and saved");
+        }
+        log("login " + attempt.label + " success");
+        step3(settings, date, absoluteUrl(String(info.url)));
+      }
+    );
+  }
+
+  next();
 }
 
 function step3(settings, date, pageUrl) {
@@ -528,10 +689,10 @@ function main() {
   var argument =
     typeof $argument === "undefined" ? null : $argument;
   var settings = loadSettings(argument);
-  if (!settings.jwtToken || !settings.token) {
+  if (!settings.jwtToken && !settings.token) {
     return fail(
       "配置",
-      "缺少 jwtToken/token，请在 Loon 插件参数中填写"
+      "缺少 jwtToken/token，请填写参数或先打开中国移动 App 抓取会话"
     );
   }
   if (!settings.yx || !settings.userCheckId) {
@@ -542,7 +703,9 @@ function main() {
   }
   var date = today();
   log("date " + date);
-  step1(settings, date);
+  step0(settings, function () {
+    step1(settings, date);
+  });
 }
 
 main();

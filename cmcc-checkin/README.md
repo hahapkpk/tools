@@ -25,14 +25,20 @@
 | `cityCode` | 默认 `0712`（孝感） |
 | `node` | 默认 `DIRECT`；也可填 Loon 节点名 |
 | `cronExpression` | 默认 `0 7 * * *`，即每天 07:00 |
+| `keepaliveCron` | 默认 `*/10 * * * *`，即每 10 分钟刷新一次 App 会话 |
+| `keepaliveEnabled` | 默认开启；关闭后不再自动保活 |
 | `enabled` | 启用开关 |
 | `force` | 更新凭据后如未生效，打开一次再运行 |
 
-保存后，在 Loon 的脚本列表里点“中国移动签到（手动测试）”先运行一次。今天已经签到过时，通知会显示“今日已签到”；次日 07:00 的定时任务会显示“签到成功”。
+保存后，先打开一次中国移动 App，让 `cmcc-capture.loon.js` 自动保存最新的 `refreshSession` 请求体和 Cookie；然后在 Loon 的脚本列表里点“中国移动签到（手动测试）”运行一次。今天已经签到过时，通知会显示“今日已签到”；次日 07:00 的定时任务会显示“签到成功”。
+
+`cmcc-capture.loon.js` 依赖 Loon 的 HTTPS 解密：请在 Loon 中安装并信任证书，且保持 `client.app.coc.10086.cn` 的 MITM 开关开启。若该 App 有证书固定导致抓不到，可直接填写插件里的 `jwtToken`、`token` 作为回退。
 
 ## 说明
 
 - 凭据只保存在本机 Loon 的 `$persistentStore`，不会写入仓库。
 - `jwtToken` 每次登录会轮换，脚本会自动保存新值；插件参数里的旧值不会覆盖新值，除非你修改参数或打开 `force`。
+- 登录顺序是 jwt → token → refreshSession 后续期 token；旧 jwt 过期不会直接导致签到失败。
+- `cmcc-keepalive.loon.js` 每 10 分钟重放一次 App 的 `refreshSession`，保持 App 会话不过夜失效；若手机长期关机或 App 被卸载重装，需要重新打开 App 抓一次。
 - Loon 的 Cron 依赖 Loon/VPN 保持运行；iOS 后台调度可能有延迟，不保证精确到秒。
 - 不要同时让电脑端和手机端在 07:00 使用同一份 `jwtToken` 签到，可能互相轮换导致失败。建议只保留一个主签到端，另一端作为手动备用。
