@@ -139,6 +139,41 @@ function cookieValue(setCookie, name) {
   return match ? match[1] : "";
 }
 
+function mergeCookie(existing, setCookie) {
+  if (!setCookie) return "";
+  var map = {};
+  var order = [];
+  function add(part) {
+    var index = part.indexOf("=");
+    if (index <= 0) return;
+    var key = part.slice(0, index).replace(/^\s+|\s+$/g, "");
+    var value = part.slice(index + 1).replace(/^\s+|\s+$/g, "");
+    if (!key) return;
+    if (
+      /^(path|domain|expires|max-age|secure|httponly|samesite)$/i.test(
+        key
+      )
+    ) {
+      return;
+    }
+    if (!Object.prototype.hasOwnProperty.call(map, key)) {
+      order.push(key);
+    }
+    map[key] = value;
+  }
+  var oldParts = String(existing || "").split(";");
+  for (var i = 0; i < oldParts.length; i++) add(oldParts[i]);
+  var newParts = String(setCookie).split(",");
+  for (var j = 0; j < newParts.length; j++) {
+    add(newParts[j].split(";")[0]);
+  }
+  var pairs = [];
+  for (var k = 0; k < order.length; k++) {
+    pairs.push(order[k] + "=" + map[order[k]]);
+  }
+  return pairs.join("; ");
+}
+
 function pad2(value) {
   return value < 10 ? "0" + value : String(value);
 }
@@ -425,6 +460,24 @@ function refreshSession(settings, callback) {
       var status = response ? Number(response.status) : 0;
       var size = data ? Number(data.length || String(data).length) : 0;
       var ok = status === 200 && size > 0 && size < 150;
+      if (status === 200) {
+        var setCookie = headerValue(
+          response && response.headers,
+          "set-cookie"
+        );
+        if (setCookie) {
+          var merged = mergeCookie(
+            readStore(KEY_REFRESH_COOKIE) || readStore(KEY_TOKEN),
+            setCookie
+          );
+          if (merged && merged !== readStore(KEY_REFRESH_COOKIE)) {
+            writeStore(KEY_REFRESH_COOKIE, merged);
+            writeStore(KEY_TOKEN, merged);
+            settings.token = merged;
+            log("refreshSession cookie updated");
+          }
+        }
+      }
       log(
         "refreshSession HTTP " +
           status +

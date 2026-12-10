@@ -42,7 +42,7 @@
 | `channelId` | 留空自动抓取；抓取失败时填签到页 URL 中的 `channelId` |
 | `node` | 默认 `DIRECT`；也可填 Loon 节点名 |
 | `cronExpression` | 默认 `0 7 * * *`，即每天 07:00 |
-| `keepaliveCron` | 默认 `*/10 * * * *`，即每 10 分钟刷新一次 App 会话 |
+| `keepaliveCron` | 默认 `5 * * * *`，即每小时第 5 分钟刷新一次 App 会话 |
 | `keepaliveEnabled` | 默认开启；关闭后不再自动保活 |
 | `enabled` | 启用开关 |
 | `force` | 更新凭据后如未生效，打开一次再运行 |
@@ -60,7 +60,7 @@
 - Loon 没有向插件参数输入框回写数据的接口；想查看实际保存的值，可在 Loon 的“数据持久化”页面查看 `cmcc_` 开头的键值。
 - `jwtToken` 每次登录会轮换，脚本会自动保存新值；插件参数里的旧值不会覆盖新值，除非你修改参数或打开 `force`。
 - 登录顺序是 jwt → token → refreshSession 后续期 token；旧 jwt 过期不会直接导致签到失败。
-- `cmcc-keepalive.loon.js` 每 10 分钟重放一次 App 的 `refreshSession`，保持 App 会话不过夜失效；若手机长期关机或 App 被卸载重装，需要重新打开 App 抓一次。
+- `cmcc-keepalive.loon.js` 每小时重放一次 App 的 `refreshSession`，保持 App 会话不过夜失效；频率过高会触发服务端 429 限流，因此不要改回每 10 分钟。若手机长期关机、App 被卸载重装，或通知提示登录状态过期，需要打开 App 重新登录后抓一次。
 - Loon 的 Cron 依赖 Loon/VPN 保持运行；iOS 后台调度可能有延迟，不保证精确到秒。
 - 不要同时让电脑端和手机端在 07:00 使用同一份 `jwtToken` 签到，可能互相轮换导致失败。建议只保留一个主签到端，另一端作为手动备用。
 

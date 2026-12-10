@@ -1,7 +1,7 @@
 /**
  * 中国移动 App 会话保活（Loon Cron Script）
  *
- * 每 10 分钟重放一次 App 自己抓到的 refreshSession 请求，保持 JSESSIONID
+ * 每小时重放一次 App 自己抓到的 refreshSession 请求，保持 JSESSIONID
  * 会话不过夜失效。请求模板由 cmcc-capture.loon.js 自动保存，不需要手填。
  */
 
@@ -25,6 +25,52 @@ function writeStore(key, value) {
   } catch (error) {
     console.log("[CMCC] store write failed: " + error);
   }
+}
+
+function headerValue(headers, name) {
+  if (!headers) return "";
+  var target = String(name).toLowerCase();
+  for (var key in headers) {
+    if (!Object.prototype.hasOwnProperty.call(headers, key)) continue;
+    if (String(key).toLowerCase() !== target) continue;
+    return String(headers[key] || "");
+  }
+  return "";
+}
+
+function mergeCookie(existing, setCookie) {
+  if (!setCookie) return "";
+  var map = {};
+  var order = [];
+  function add(part) {
+    var index = part.indexOf("=");
+    if (index <= 0) return;
+    var key = part.slice(0, index).replace(/^\s+|\s+$/g, "");
+    var value = part.slice(index + 1).replace(/^\s+|\s+$/g, "");
+    if (!key) return;
+    if (
+      /^(path|domain|expires|max-age|secure|httponly|samesite)$/i.test(
+        key
+      )
+    ) {
+      return;
+    }
+    if (!Object.prototype.hasOwnProperty.call(map, key)) {
+      order.push(key);
+    }
+    map[key] = value;
+  }
+  var oldParts = String(existing || "").split(";");
+  for (var i = 0; i < oldParts.length; i++) add(oldParts[i]);
+  var newParts = String(setCookie).split(",");
+  for (var j = 0; j < newParts.length; j++) {
+    add(newParts[j].split(";")[0]);
+  }
+  var pairs = [];
+  for (var k = 0; k < order.length; k++) {
+    pairs.push(order[k] + "=" + map[order[k]]);
+  }
+  return pairs.join("; ");
 }
 
 function parseArgument(argument) {
@@ -131,6 +177,21 @@ function main() {
         ? Number(data.length || data.byteLength || String(data).length)
         : 0;
       if (status === 200 && size > 0 && size < 150) {
+        var setCookie = headerValue(
+          response && response.headers,
+          "set-cookie"
+        );
+        if (setCookie) {
+          var merged = mergeCookie(
+            readStore(KEY_REFRESH_COOKIE) || readStore(KEY_TOKEN),
+            setCookie
+          );
+          if (merged && merged !== readStore(KEY_REFRESH_COOKIE)) {
+            writeStore(KEY_REFRESH_COOKIE, merged);
+            writeStore(KEY_TOKEN, merged);
+            console.log("[CMCC] keepalive cookie updated");
+          }
+        }
         console.log("[CMCC] keepalive ok");
       } else {
         console.log(

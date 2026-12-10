@@ -491,6 +491,78 @@ function runCheckinStatusTest() {
   );
 }
 
+function runKeepaliveCookieTest() {
+  const source = fs.readFileSync(
+    path.join(__dirname, "cmcc-keepalive.loon.js"),
+    "utf8"
+  );
+  const store = {
+    cmcc_refresh_url:
+      "https://client.app.coc.10086.cn/biz-orange/DN/refreshSession",
+    cmcc_refresh_body: "x".repeat(200),
+    cmcc_refresh_xs: "test-xs",
+    cmcc_refresh_cookie: "JSESSIONID=old; ticketID=old-ticket",
+    cmcc_session_token: "JSESSIONID=old; ticketID=old-ticket",
+  };
+  let doneCount = 0;
+  const sandbox = {
+    $argument: { node: "DIRECT" },
+    $persistentStore: {
+      read(key) {
+        return Object.prototype.hasOwnProperty.call(store, key)
+          ? store[key]
+          : null;
+      },
+      write(value, key) {
+        store[key] = String(value);
+        return true;
+      },
+    },
+    $httpClient: {
+      post(options, callback) {
+        callback(
+          null,
+          {
+            status: 200,
+            headers: {
+              "set-cookie": "JSESSIONID=new; Path=/; HttpOnly",
+            },
+          },
+          '{"code":"000000"}'
+        );
+      },
+    },
+    $notification: { post() {} },
+    $done() {
+      doneCount += 1;
+    },
+    console: { log() {} },
+    Date,
+    Math,
+    JSON,
+    String,
+    Number,
+    Object,
+    RegExp,
+    Error,
+    decodeURIComponent,
+    encodeURIComponent,
+  };
+  vm.runInNewContext(source, sandbox, {
+    filename: "cmcc-keepalive.loon.js",
+  });
+  assert(doneCount === 1, "keepalive should call $done once");
+  assert(
+    store.cmcc_refresh_cookie.indexOf("JSESSIONID=new") >= 0 &&
+      store.cmcc_session_token.indexOf("JSESSIONID=new") >= 0,
+    "keepalive should persist the rotated session cookie"
+  );
+  assert(
+    store.cmcc_refresh_cookie.indexOf("ticketID=old-ticket") >= 0,
+    "keepalive should keep existing cookie fields"
+  );
+}
+
 runLoginTest();
 runCookieYxTest();
 runUrlYxTest();
@@ -506,5 +578,6 @@ runUnrelatedTest();
 runStorageContractTest();
 runCheckinActivityUrlTest();
 runCheckinStatusTest();
+runKeepaliveCookieTest();
 
-console.log("capture mock tests passed: 14 scenarios + storage contract");
+console.log("capture mock tests passed: 15 scenarios + storage contract");
