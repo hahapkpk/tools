@@ -4,7 +4,8 @@
  * 作用：
  * - App 调用 refreshSession 时，保存请求体、Cookie 和签名头，供每日签到/保活；
  * - App 调用 appTokenLogin 时，保存 jwtToken、token、userCheckId、yx，
- *   免去在插件参数中手工填写。
+ *   以及活动 ID、渠道 ID、省份、城市，免去在插件参数中手工填写；
+ * - App 调用签到接口时，保存实际的 domark 地址，适配不同活动；
  * 不修改请求，也不上传任何数据。
  */
 
@@ -94,6 +95,27 @@ function cookieValue(cookie, name) {
   return "";
 }
 
+function activityInfo(url) {
+  var result = {};
+  var text = String(url || "");
+  if (!text) return result;
+  var match = /\/qwhdmark\/([^\/?#&]+)/.exec(text);
+  if (match) result.activityId = match[1];
+  var channelId = queryValue(text, "channelId");
+  if (channelId) result.channelId = channelId;
+  return result;
+}
+
+function mergeActivity(target, url) {
+  var info = activityInfo(url);
+  if (!target.activityId && info.activityId) {
+    target.activityId = info.activityId;
+  }
+  if (!target.channelId && info.channelId) {
+    target.channelId = info.channelId;
+  }
+}
+
 function jsonBody(body) {
   var text = bodyText(body);
   if (!text) return null;
@@ -125,9 +147,36 @@ function captureCookie(cookie) {
 }
 
 function captureLogin(url, headers, cookie) {
+  var referer = headerValue(headers, "referer");
   var data = jsonBody($request.body);
+  var stored = [];
+  var info = {};
+
+  mergeActivity(info, referer);
+  mergeActivity(info, url);
+  if (data && data.actUrl) {
+    mergeActivity(info, String(data.actUrl));
+  }
+  if (data) {
+    if (!info.activityId && data.activityId) {
+      info.activityId = String(data.activityId);
+    }
+    if (!info.channelId && data.channelId) {
+      info.channelId = String(data.channelId);
+    }
+  }
+  if (writeValue("cmcc_activity_id", info.activityId)) {
+    stored.push("activityId");
+  }
+  if (writeValue("cmcc_channel_id", info.channelId)) {
+    stored.push("channelId");
+  }
+
   if (!data) {
-    console.log("[CMCC] appTokenLogin body is not JSON");
+    console.log(
+      "[CMCC] appTokenLogin body is not JSON; captured: " +
+        (stored.join(",") || "none")
+    );
     return;
   }
 
@@ -138,24 +187,18 @@ function captureLogin(url, headers, cookie) {
     ["provinceCode", "cmcc_province_code"],
     ["cityCode", "cmcc_city_code"]
   ];
-  var stored = [];
   for (var i = 0; i < fields.length; i++) {
     if (writeValue(fields[i][1], data[fields[i][0]])) {
       stored.push(fields[i][0]);
     }
   }
 
-  var yx = queryValue(headerValue(headers, "referer"), "yx");
+  var yx = queryValue(referer, "yx");
   if (!yx) yx = queryValue(url, "yx");
   if (!yx) yx = cookieValue(cookie, "yx");
   if (!yx && data.yx) yx = String(data.yx);
   if (!yx && data.actUrl) {
-    var actUrl = String(data.actUrl);
-    yx = queryValue(actUrl, "yx");
-    if (!yx) {
-      var match = /\/qwhdmark\/([^\/?#&]+)/.exec(actUrl);
-      if (match) yx = match[1];
-    }
+    yx = queryValue(String(data.actUrl), "yx");
   }
   if (writeValue("cmcc_yx", yx)) stored.push("yx");
 
@@ -163,6 +206,13 @@ function captureLogin(url, headers, cookie) {
     "[CMCC] appTokenLogin captured: " +
       (stored.join(",") || "none")
   );
+}
+
+function captureMark(url) {
+  if (!/\/api\/mark\/mark\d+\/domark/.test(url)) return;
+  if (writeValue("cmcc_domark_url", url)) {
+    console.log("[CMCC] domark url captured");
+  }
 }
 
 function captureRefresh(url, headers) {
@@ -199,6 +249,8 @@ function main() {
       url.indexOf("/biz-orange/DN/refreshSession") >= 0
     ) {
       captureRefresh(url, headers);
+    } else {
+      captureMark(url);
     }
   } catch (error) {
     console.log("[CMCC] capture error: " + error);

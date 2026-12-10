@@ -6,15 +6,16 @@
  * 说明：
  * - 通过 Loon 插件 [Argument] 传入一次抓包凭据；
  * - 凭据保存在 Loon 的 $persistentStore，之后自动复用；
+ * - 省份、城市、活动 ID、渠道 ID、签到接口均可自动抓取，留空时使用默认值；
  * - 登录顺序：jwt-only → token-only；失败前会先尝试 refreshSession 续期；
  * - jwtToken 每次登录会轮换，脚本会自动写回；
  * - 依赖 Loon $httpClient 的 auto-cookie 在同一次执行内复用 Cookie。
  */
 
-var ACTIVITY_ID = "1021122301";
-var CHANNEL_ID = "P00000132551";
+var DEFAULT_ACTIVITY_ID = "1021122301";
+var DEFAULT_CHANNEL_ID = "P00000132551";
 var SSO_BASE = "https://wx.10086.cn/qwhdsso";
-var DOMARK_URL =
+var DEFAULT_DOMARK_URL =
   "https://wx.10086.cn/qwhdhub/api/mark/mark31/domark";
 var USER_AGENT =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) " +
@@ -28,6 +29,9 @@ var KEY_YX = "cmcc_yx";
 var KEY_CHECK_ID = "cmcc_user_check_id";
 var KEY_PROVINCE = "cmcc_province_code";
 var KEY_CITY = "cmcc_city_code";
+var KEY_ACTIVITY_ID = "cmcc_activity_id";
+var KEY_CHANNEL_ID = "cmcc_channel_id";
+var KEY_DOMARK_URL = "cmcc_domark_url";
 var KEY_NODE = "cmcc_node";
 var KEY_ARG_JWT = "cmcc_arg_jwt";
 var KEY_ARG_TOKEN = "cmcc_arg_token";
@@ -207,22 +211,26 @@ function request(method, options, callback, retried) {
   });
 }
 
-function actUrl(yx) {
+function actUrl(settings) {
+  var activityId =
+    toText(settings.activityId) || DEFAULT_ACTIVITY_ID;
+  var channelId =
+    toText(settings.channelId) || DEFAULT_CHANNEL_ID;
   return (
     "https://wx.10086.cn/qwhdhub/qwhdmark/" +
-    ACTIVITY_ID +
+    activityId +
     "?channelId=" +
-    CHANNEL_ID +
+    channelId +
     "&yx=" +
-    encodeURIComponent(yx)
+    encodeURIComponent(toText(settings.yx))
   );
 }
 
-function ssoLoginUrl(yx) {
+function ssoLoginUrl(settings) {
   return (
     SSO_BASE +
     "/login?dlwmh=true&actUrl=" +
-    encodeURIComponent(actUrl(yx))
+    encodeURIComponent(actUrl(settings))
   );
 }
 
@@ -281,6 +289,8 @@ function loadSettings(argument) {
     "userCheckId",
     "provinceCode",
     "cityCode",
+    "activityId",
+    "channelId",
     "node",
   ];
   for (var fieldIndex = 0; fieldIndex < directFields.length; fieldIndex++) {
@@ -297,6 +307,12 @@ function loadSettings(argument) {
     userCheckId: readStore(KEY_CHECK_ID),
     provinceCode: readStore(KEY_PROVINCE) || "270",
     cityCode: readStore(KEY_CITY) || "0712",
+    activityId:
+      readStore(KEY_ACTIVITY_ID) || DEFAULT_ACTIVITY_ID,
+    channelId:
+      readStore(KEY_CHANNEL_ID) || DEFAULT_CHANNEL_ID,
+    domarkUrl:
+      readStore(KEY_DOMARK_URL) || DEFAULT_DOMARK_URL,
     node: readStore(KEY_NODE) || "DIRECT",
   };
   var force = toBool(
@@ -318,6 +334,14 @@ function loadSettings(argument) {
   if (toText(arg.cityCode)) {
     settings.cityCode = toText(arg.cityCode);
     writeStore(KEY_CITY, settings.cityCode);
+  }
+  if (toText(arg.activityId)) {
+    settings.activityId = toText(arg.activityId);
+    writeStore(KEY_ACTIVITY_ID, settings.activityId);
+  }
+  if (toText(arg.channelId)) {
+    settings.channelId = toText(arg.channelId);
+    writeStore(KEY_CHANNEL_ID, settings.channelId);
   }
   if (toText(arg.node)) {
     settings.node = toText(arg.node);
@@ -411,7 +435,7 @@ function step1(settings, date) {
   request(
     "get",
     {
-      url: ssoLoginUrl(settings.yx),
+      url: ssoLoginUrl(settings),
       headers: {
         Accept:
           "text/html,application/xhtml+xml,application/xml;" +
@@ -442,7 +466,7 @@ function step1(settings, date) {
       step2(
         settings,
         date,
-        resolveLoginUrl(ssoLoginUrl(settings.yx), loginPath)
+        resolveLoginUrl(ssoLoginUrl(settings), loginPath)
       );
     }
   );
@@ -468,7 +492,7 @@ function loginOnce(settings, loginUrl, jwtToken, token, callback) {
         "Content-Type": "application/json;charset=UTF-8",
         Origin: "https://wx.10086.cn",
         "User-Agent": USER_AGENT,
-        Referer: ssoLoginUrl(settings.yx),
+        Referer: ssoLoginUrl(settings),
         "Accept-Language": "zh-CN,zh-Hans;q=0.9",
       },
       body: JSON.stringify(payload),
@@ -571,6 +595,24 @@ function step2(settings, date, loginUrl) {
   next();
 }
 
+function captureDomarkUrl(settings, html) {
+  if (!html) return;
+  var match = /["']([^"']*\/api\/mark\/mark\d+\/domark[^"']*)["']/.exec(
+    html
+  );
+  if (!match) return;
+  var url = match[1].replace(/\\\//g, "/");
+  if (!/^https?:\/\//i.test(url)) {
+    url =
+      "https://wx.10086.cn" +
+      (url.charAt(0) === "/" ? url : "/" + url);
+  }
+  if (url === settings.domarkUrl) return;
+  settings.domarkUrl = url;
+  writeStore(KEY_DOMARK_URL, url);
+  log("domark url captured: " + url);
+}
+
 function step3(settings, date, pageUrl) {
   log("3/4 open check-in page");
   request(
@@ -582,7 +624,7 @@ function step3(settings, date, pageUrl) {
           "text/html,application/xhtml+xml,application/xml;" +
           "q=0.9,*/*;q=0.8",
         "User-Agent": USER_AGENT,
-        Referer: ssoLoginUrl(settings.yx),
+        Referer: ssoLoginUrl(settings),
         "Accept-Language": "zh-CN,zh-Hans;q=0.9",
       },
       node: settings.node,
@@ -594,6 +636,7 @@ function step3(settings, date, pageUrl) {
       if (status !== 200) {
         return fail("签到页", "HTTP " + status, html);
       }
+      captureDomarkUrl(settings, html);
       var setCookie = headerValue(response.headers, "set-cookie");
       var sessionToken = cookieValue(
         setCookie,
@@ -643,11 +686,11 @@ function step4(settings, date) {
   request(
     "post",
     {
-      url: DOMARK_URL,
+      url: settings.domarkUrl || DEFAULT_DOMARK_URL,
       headers: {
         "Content-Type": "application/json;charset=UTF-8",
         Origin: "https://wx.10086.cn",
-        Referer: actUrl(settings.yx),
+        Referer: actUrl(settings),
         "User-Agent": USER_AGENT,
         "login-check": "1",
         "x-requested-with": "XMLHttpRequest",
@@ -706,7 +749,14 @@ function main() {
     );
   }
   var date = today();
-  log("date " + date);
+  log(
+    "date " +
+      date +
+      " activity " +
+      settings.activityId +
+      " channel " +
+      settings.channelId
+  );
   step0(settings, function () {
     step1(settings, date);
   });

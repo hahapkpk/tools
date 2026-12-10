@@ -111,6 +111,14 @@ function runLoginTest() {
     result.store.cmcc_city_code === "0712",
     "cityCode should be stored"
   );
+  assert(
+    result.store.cmcc_activity_id === "1021122301",
+    "activityId should come from Referer"
+  );
+  assert(
+    result.store.cmcc_channel_id === "P00000132551",
+    "channelId should come from Referer"
+  );
 }
 
 function runCookieYxTest() {
@@ -141,7 +149,8 @@ function runBodyYxTest() {
   const request = loginRequest();
   const body = JSON.parse(request.body);
   body.actUrl =
-    "https://wx.10086.cn/qwhdhub/qwhdmark/body-yx?channelId=P00000132551";
+    "https://wx.10086.cn/qwhdhub/qwhdmark/1021122301" +
+    "?channelId=P00000132551&yx=body-yx";
   request.body = JSON.stringify(body);
   request.headers.Referer = "https://wx.10086.cn/";
   delete request.headers.Cookie;
@@ -149,6 +158,80 @@ function runBodyYxTest() {
   assert(
     result.store.cmcc_yx === "body-yx",
     "yx should fall back to actUrl in the request body"
+  );
+}
+
+function runActUrlActivityTest() {
+  const request = loginRequest();
+  const body = JSON.parse(request.body);
+  body.actUrl =
+    "https://wx.10086.cn/qwhdhub/qwhdmark/55550001" +
+    "?channelId=P00000999&yx=other-yx";
+  request.body = JSON.stringify(body);
+  request.headers.Referer = "https://wx.10086.cn/";
+  delete request.headers.Cookie;
+  const result = run(request);
+  assert(
+    result.store.cmcc_activity_id === "55550001" &&
+      result.store.cmcc_channel_id === "P00000999",
+    "activityId/channelId should fall back to actUrl in the body"
+  );
+  assert(
+    result.store.cmcc_yx === "other-yx",
+    "yx should come from the actUrl query"
+  );
+}
+
+function runNonJsonActivityTest() {
+  const request = loginRequest();
+  request.body = "not-json";
+  request.headers.Referer =
+    "https://wx.10086.cn/qwhdhub/qwhdmark/77770001" +
+    "?channelId=P00000777";
+  const result = run(request);
+  assert(
+    result.store.cmcc_activity_id === "77770001" &&
+      result.store.cmcc_channel_id === "P00000777",
+    "activityId/channelId should be captured before the JSON check"
+  );
+  assert(
+    !result.store.cmcc_jwt_token,
+    "non-JSON body must not store credentials"
+  );
+}
+
+function runPathIsNotYxTest() {
+  const request = loginRequest();
+  const body = JSON.parse(request.body);
+  delete body.yx;
+  delete body.actUrl;
+  request.body = JSON.stringify(body);
+  request.headers.Referer =
+    "https://wx.10086.cn/qwhdhub/qwhdmark/88880001" +
+    "?channelId=P00000888";
+  delete request.headers.Cookie;
+  const result = run(request);
+  assert(
+    result.store.cmcc_activity_id === "88880001",
+    "activityId should still be captured"
+  );
+  assert(
+    !result.store.cmcc_yx,
+    "the qwhdmark path segment is an activityId, not yx"
+  );
+}
+
+function runDomarkUrlTest() {
+  const result = run({
+    url: "https://wx.10086.cn/qwhdhub/api/mark/mark31/domark",
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ date: "20261210" }),
+  });
+  assert(
+    result.store.cmcc_domark_url ===
+      "https://wx.10086.cn/qwhdhub/api/mark/mark31/domark",
+    "domark URL should be captured"
   );
 }
 
@@ -252,6 +335,9 @@ function runStorageContractTest() {
     ["KEY_CHECK_ID", "cmcc_user_check_id"],
     ["KEY_PROVINCE", "cmcc_province_code"],
     ["KEY_CITY", "cmcc_city_code"],
+    ["KEY_ACTIVITY_ID", "cmcc_activity_id"],
+    ["KEY_CHANNEL_ID", "cmcc_channel_id"],
+    ["KEY_DOMARK_URL", "cmcc_domark_url"],
   ];
   for (const [name, key] of expected) {
     assert(
@@ -261,14 +347,89 @@ function runStorageContractTest() {
   }
 }
 
+function runCheckinActivityUrlTest() {
+  const checkinSource = fs.readFileSync(
+    path.join(__dirname, "cmcc-checkin.loon.js"),
+    "utf8"
+  );
+  const store = {
+    cmcc_jwt_token: "jwt-from-store",
+    cmcc_session_token: "token-from-store",
+    cmcc_yx: "yx-from-store",
+    cmcc_user_check_id: "check-id-from-store",
+    cmcc_activity_id: "55550001",
+    cmcc_channel_id: "P00000999",
+  };
+  const requests = [];
+  const sandbox = {
+    $argument: {},
+    $persistentStore: {
+      read(key) {
+        return Object.prototype.hasOwnProperty.call(store, key)
+          ? store[key]
+          : null;
+      },
+      write(value, key) {
+        store[key] = String(value);
+        return true;
+      },
+    },
+    $httpClient: {
+      get(options, callback) {
+        requests.push(options.url);
+        callback(null, { status: 500, headers: {} }, "mock error");
+      },
+      post(options, callback) {
+        requests.push(options.url);
+        callback(null, { status: 500, headers: {} }, "mock error");
+      },
+    },
+    $notification: { post() {} },
+    $done() {},
+    console: { log() {} },
+    setTimeout,
+    Date,
+    Math,
+    JSON,
+    String,
+    Number,
+    Object,
+    RegExp,
+    Error,
+    encodeURIComponent,
+    decodeURIComponent,
+    escape,
+    TextDecoder,
+    TextEncoder,
+    Uint8Array,
+    ArrayBuffer,
+  };
+  vm.runInNewContext(checkinSource, sandbox, {
+    filename: "cmcc-checkin.loon.js",
+  });
+  assert(requests.length > 0, "check-in should issue a request");
+  const firstUrl = decodeURIComponent(requests[0]);
+  assert(
+    firstUrl.indexOf(
+      "/qwhdmark/55550001?channelId=P00000999&yx=yx-from-store"
+    ) >= 0,
+    "captured activityId/channelId should be used in the check-in URL"
+  );
+}
+
 runLoginTest();
 runCookieYxTest();
 runUrlYxTest();
 runBodyYxTest();
 runUint8BodyTest();
 runEmptyBodyProtectionTest();
+runActUrlActivityTest();
+runNonJsonActivityTest();
+runPathIsNotYxTest();
+runDomarkUrlTest();
 runRefreshSessionTest();
 runUnrelatedTest();
 runStorageContractTest();
+runCheckinActivityUrlTest();
 
-console.log("capture mock tests passed: 8 scenarios + storage contract");
+console.log("capture mock tests passed: 13 scenarios + storage contract");

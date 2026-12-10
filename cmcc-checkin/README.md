@@ -14,7 +14,7 @@
 
 ## 首次配置
 
-安装插件后，先信任 Loon 证书，并保持 MITM 开启。打开一次中国移动 App 的登录页或签到页，`cmcc-capture.loon.js` 会自动抓取 `appTokenLogin` 请求，把以下四项写入 Loon 的 `$persistentStore`，**不需要手工填写**：
+安装插件后，先信任 Loon 证书，并保持 MITM 开启。打开一次中国移动 App 的登录页或签到页，`cmcc-capture.loon.js` 会自动抓取 `appTokenLogin` 请求，把以下内容写入 Loon 的 `$persistentStore`，**不需要手工填写**：
 
 | 自动抓取项 | 来源 |
 | --- | --- |
@@ -22,6 +22,11 @@
 | `token` | `appTokenLogin` 请求体 |
 | `yx` | `Referer`、请求 URL 或 Cookie 中的 `yx` |
 | `userCheckId` | `appTokenLogin` 请求体 |
+| `provinceCode` | `appTokenLogin` 请求体；未抓到时回退 `270` |
+| `cityCode` | `appTokenLogin` 请求体；未抓到时回退 `0712` |
+| `activityId` | 签到页 `Referer` 或 `actUrl` 中 `qwhdmark` 后的数字 |
+| `channelId` | 签到页 `Referer` 或 `actUrl` 中的 `channelId` |
+| `domarkUrl` | 实际签到接口地址；未抓到时使用默认 `mark31` 接口 |
 
 插件参数里仍保留手工填写入口，作为抓取失败时的回退：
 
@@ -31,8 +36,10 @@
 | `token` | 可留空；自动抓取失败时填 `appTokenLogin` 请求体中的 `token` |
 | `yx` | 可留空；自动抓取失败时填签到页 URL 中的 `yx` 参数 |
 | `userCheckId` | 可留空；自动抓取失败时填 `appTokenLogin` 请求体中的 `userCheckId` |
-| `provinceCode` | 默认 `270`（湖北） |
-| `cityCode` | 默认 `0712`（孝感） |
+| `provinceCode` | 留空自动抓取；抓取失败时手工填写 |
+| `cityCode` | 留空自动抓取；抓取失败时手工填写 |
+| `activityId` | 留空自动抓取；抓取失败时填签到页 `qwhdmark` 后的数字 |
+| `channelId` | 留空自动抓取；抓取失败时填签到页 URL 中的 `channelId` |
 | `node` | 默认 `DIRECT`；也可填 Loon 节点名 |
 | `cronExpression` | 默认 `0 7 * * *`，即每天 07:00 |
 | `keepaliveCron` | 默认 `*/10 * * * *`，即每 10 分钟刷新一次 App 会话 |
@@ -40,7 +47,9 @@
 | `enabled` | 启用开关 |
 | `force` | 更新凭据后如未生效，打开一次再运行 |
 
-保存后，打开一次中国移动 App 的登录页或签到页，让脚本保存 `appTokenLogin` 四项和 `refreshSession` 模板；然后在 Loon 的脚本列表里点“中国移动签到（手动测试）”运行一次。今天已经签到过时，通知会显示“今日已签到”；次日 07:00 的定时任务会显示“签到成功”。
+保存后，打开一次中国移动 App 的登录页或签到页，让脚本保存登录凭据、活动信息和 `refreshSession` 模板；然后在 Loon 的脚本列表里点“中国移动签到（手动测试）”运行一次。今天已经签到过时，通知会显示“今日已签到”；次日 07:00 的定时任务会显示“签到成功”。
+
+如果签到活动不在默认的 `mark31` 接口上，在 App 里手动签到一次，脚本会自动记录实际使用的 `domark` 地址，后续定时任务沿用该地址。
 
 `cmcc-capture.loon.js` 依赖 Loon 的 HTTPS 解密：请在 Loon 中安装并信任证书，且保持 `client.app.coc.10086.cn` 和 `wx.10086.cn` 的 MITM 开关开启。若该 App 有证书固定导致抓不到，可手工填写插件里的 `jwtToken`、`token`、`yx`、`userCheckId` 作为回退。
 
@@ -52,3 +61,10 @@
 - `cmcc-keepalive.loon.js` 每 10 分钟重放一次 App 的 `refreshSession`，保持 App 会话不过夜失效；若手机长期关机或 App 被卸载重装，需要重新打开 App 抓一次。
 - Loon 的 Cron 依赖 Loon/VPN 保持运行；iOS 后台调度可能有延迟，不保证精确到秒。
 - 不要同时让电脑端和手机端在 07:00 使用同一份 `jwtToken` 签到，可能互相轮换导致失败。建议只保留一个主签到端，另一端作为手动备用。
+
+## 分享给其他人
+
+- 每人安装同一个插件地址，各自打开一次中国移动 App 完成抓取即可；省份、城市、活动、渠道和签到接口都按各自账号自动记录。
+- **不要分享自己的 `jwtToken`、`token`、`yx`、`userCheckId` 或 Cookie**，这些等同于账号登录态。
+- 不同省份/不同活动的签到页 `activityId`、`channelId` 可能不同；只要抓取到一次签到页请求，脚本就会自动使用对应值。
+- 对方的 Loon 同样需要安装并信任证书、开启 `wx.10086.cn` 和 `client.app.coc.10086.cn` 的 MITM。
