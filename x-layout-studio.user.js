@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         X Layout Studio
 // @namespace    local.codex.x-layout-studio
-// @version      0.3.6
-// @description  Drag to resize the X timeline column, reclaim the empty right rail, compact the nav, and declutter the timeline.
+// @version      0.4.0
+// @description  Drag to resize the X timeline column and post text, reclaim the empty right rail, compact the nav, and declutter the timeline.
 // @match        https://x.com/*
 // @match        https://pro.x.com/*
 // @run-at       document-start
@@ -61,6 +61,7 @@
 
   const DEFAULTS = {
     mainWidth: 700,     // px, user-draggable
+    fontSize: 15,       // px, post body text; 15 is X's default
     railHidden: false,  // collapse the empty right rail
     compactNav: false,  // 72px icon-only nav
     hideTabs: false,    // hide the 为你推荐 / 正在关注 header row
@@ -74,6 +75,8 @@
 
   const MIN_W = 360;
   const MAX_W = 1600;
+  const MIN_FS = 12;
+  const MAX_FS = 32;
 
   // ---- storage (GM_* with a localStorage fallback so it also runs unmanaged) --
   const store = {
@@ -136,6 +139,12 @@
   function clampWidth(px) {
     const avail = availableWidth();
     return Math.max(MIN_W, Math.min(Math.round(px), avail));
+  }
+
+  function clampFontSize(px) {
+    const value = Number(px);
+    if (!Number.isFinite(value)) return DEFAULTS.fontSize;
+    return Math.max(MIN_FS, Math.min(MAX_FS, Math.round(value)));
   }
 
   // ---- CSS ------------------------------------------------------------------
@@ -297,6 +306,7 @@ body.${SCRIPT_ID}-picking, body.${SCRIPT_ID}-picking * { cursor: crosshair !impo
 .${SCRIPT_ID}-wrow {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
   margin-bottom: 4px;
 }
@@ -392,10 +402,23 @@ body.${SCRIPT_ID}-picking, body.${SCRIPT_ID}-picking * { cursor: crosshair !impo
     // raw preference in storage: a narrow window must not permanently shrink a
     // width the user chose on a wide monitor.
     const w = `${clampWidth(settings.mainWidth)}px`;
+    const fontSize = clampFontSize(settings.fontSize);
     const out = [
-      `:root { --xvl-main: ${w}; --x-timeline-max-width: ${w}; --xls-fab-top: ${Number(settings.fabTop) || 50}%; }`,
+      `:root { --xvl-main: ${w}; --x-timeline-max-width: ${w}; --xls-font-size: ${fontSize}px; --xls-fab-top: ${Number(settings.fabTop) || 50}%; }`,
       BASE_CSS,
     ];
+
+    if (fontSize !== DEFAULTS.fontSize) {
+      out.push(`
+/* Match the post body and any spans inside it: XDS sets font-size and
+   line-height with utility classes, so inheritance alone is not enough. */
+:is(${SEL.mainXds}, ${SEL.mainRwn}) :is(${POST_TEXT}),
+:is(${SEL.mainXds}, ${SEL.mainRwn}) :is(${POST_TEXT}) * {
+  font-size: var(--xls-font-size) !important;
+  line-height: 1.4 !important;
+}
+`);
+    }
 
     if (settings.railHidden) {
       out.push(`
@@ -494,6 +517,13 @@ li[data-xls-folded-ad="1"] {
     syncPanel();
   }
 
+  function applyFontSize(px) {
+    settings.fontSize = clampFontSize(px);
+    dirty = true;
+    renderStyles();
+    syncPanel();
+  }
+
   function applySettings() {
     renderStyles();
     syncPanel();
@@ -517,6 +547,7 @@ li[data-xls-folded-ad="1"] {
   function setSetting(key, value) {
     settings[key] = value;
     if (key === 'mainWidth') settings.mainWidth = clampWidth(value);
+    if (key === 'fontSize') settings.fontSize = clampFontSize(value);
     dirty = true;
     if (key === 'hidePromo') {
       if (value) tagPromoted();
@@ -641,6 +672,11 @@ li[data-xls-folded-ad="1"] {
         <span class="${SCRIPT_ID}-wval" data-wval>700px</span>
       </div>
       <input type="range" min="${MIN_W}" max="${MAX_W}" step="1" data-range>
+      <div class="${SCRIPT_ID}-wrow" style="margin-top:2px">
+        <span>正文字号</span>
+        <span class="${SCRIPT_ID}-wval" data-fsval>${DEFAULTS.fontSize}px</span>
+      </div>
+      <input type="range" min="${MIN_FS}" max="${MAX_FS}" step="1" data-fsrange title="拖动调整正文字号（双击恢复默认）">
       <div data-rows></div>
       <div class="${SCRIPT_ID}-actions">
         <button type="button" class="${SCRIPT_ID}-btn" data-preset="wide">全宽模式</button>
@@ -668,6 +704,13 @@ li[data-xls-folded-ad="1"] {
       applyWidth(clampWidth(Number(range.value)));
     });
     range.addEventListener('change', () => save());
+
+    const fontRange = panelEl.querySelector('[data-fsrange]');
+    fontRange.addEventListener('input', () => {
+      applyFontSize(Number(fontRange.value));
+    });
+    fontRange.addEventListener('change', () => save());
+    fontRange.addEventListener('dblclick', () => setSetting('fontSize', DEFAULTS.fontSize));
 
     panelEl.querySelector('[data-preset="wide"]').addEventListener('click', () => {
       settings.railHidden = true;
@@ -763,6 +806,11 @@ li[data-xls-folded-ad="1"] {
     const width = clampWidth(settings.mainWidth);
     if (val && val.textContent !== `${width}px`) val.textContent = `${width}px`;
     if (range && Number(range.value) !== width) range.value = String(width);
+    const fontVal = panelEl.querySelector('[data-fsval]');
+    const fontRange = panelEl.querySelector('[data-fsrange]');
+    const fontSize = clampFontSize(settings.fontSize);
+    if (fontVal && fontVal.textContent !== `${fontSize}px`) fontVal.textContent = `${fontSize}px`;
+    if (fontRange && Number(fontRange.value) !== fontSize) fontRange.value = String(fontSize);
     const count = panelEl.querySelector('[data-rulecount]');
     const ruleCount = String((Array.isArray(settings.hideRules) ? settings.hideRules : []).length);
     if (count && count.textContent !== ruleCount) count.textContent = ruleCount;
