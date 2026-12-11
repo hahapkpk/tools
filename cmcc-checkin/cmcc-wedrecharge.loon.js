@@ -416,10 +416,34 @@ function refreshSession(settings, callback) {
         ? Number(data.length || String(data).length)
         : 0;
       var ok = status === 200 && size > 0 && size < 150;
+      var text = bodyText(data);
+      log("refreshSession body: " + text.slice(0, 300));
+      var parsed = null;
+      try {
+        parsed = JSON.parse(text);
+      } catch (parseError) {
+        parsed = null;
+      }
+      var payload =
+        (parsed && parsed.data) || parsed || {};
+      if (payload.token) {
+        writeStore(KEY_TOKEN, payload.token);
+        settings.token = String(payload.token);
+        log("refreshSession token updated");
+      }
+      if (payload.jwt) {
+        writeStore(KEY_JWT, payload.jwt);
+        settings.jwtToken = String(payload.jwt);
+        log("refreshSession jwt updated");
+      }
       if (status === 200) {
         var setCookie = headerValue(
           response && response.headers,
           "set-cookie"
+        );
+        log(
+          "refreshSession set-cookie: " +
+            (setCookie ? "yes" : "no")
         );
         if (setCookie) {
           var merged = mergeCookie(
@@ -452,6 +476,16 @@ function refreshSession(settings, callback) {
 
 function step0(settings, callback) {
   log("0/5 refreshSession");
+  log(
+    "refresh template: url=" +
+      (readStore(KEY_REFRESH_URL) ? "yes" : "no") +
+      " body=" +
+      readStore(KEY_REFRESH_BODY).length +
+      " xs=" +
+      (readStore(KEY_REFRESH_XS) ? "yes" : "no") +
+      " cookie=" +
+      readStore(KEY_REFRESH_COOKIE).length
+  );
   refreshSession(settings, function (ok, detail) {
     if (!ok) {
       log("refreshSession not confirmed: " + detail);
