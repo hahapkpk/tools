@@ -1,0 +1,33 @@
+#!name = 中国移动周三充值日打卡
+#!desc = 每天 07:05 自动完成中国移动「周三充值日」连续打卡。复用主插件保存的登录凭据，自动登录、打开活动页并确认打卡结果。
+#!author = hahapkpk
+#!homepage = https://github.com/hahapkpk/tools
+#!date = 2026-12-11
+#!tag = 签到,中国移动
+#!type = normal
+#!system = iOS,iPadOS
+#!loon_version = 3.5.1(983)
+
+[Argument]
+jwtToken = input,"",type=string,tag=JWT令牌,desc=一般留空，复用主插件已保存的凭据
+token = input,"",type=string,tag=Token,desc=一般留空，复用主插件已保存的凭据
+yx = input,"",type=string,tag=YX,desc=活动页 URL 中的 yx 参数
+userCheckId = input,"",type=string,tag=UserCheckId,desc=一般留空，复用主插件已保存的凭据
+provinceCode = input,"",type=string,tag=省份代码,desc=留空使用已保存值，默认 270
+cityCode = input,"",type=string,tag=城市代码,desc=留空使用已保存值，默认 0712
+activityId = input,"",type=string,tag=活动ID,desc=留空使用默认 1024101716
+pageId = input,"",type=string,tag=PageId,desc=留空使用默认 1849008675699650560
+channelId = input,"",type=string,tag=渠道ID,desc=留空使用默认 P00000144919
+taskId = input,"",type=string,tag=任务ID,desc=留空使用默认 llym
+node = input,"DIRECT",type=string,tag=代理节点,desc=DIRECT 或 Loon 节点名
+cronExpression = input,"5 7 * * *",type=string,tag=执行时间,desc=5 段 Cron，默认每天 07:05
+enabled = switch,true,type=boolean,tag=启用
+force = switch,false,type=boolean,tag=强制覆盖凭据,desc=更新凭据后如未生效，打开一次
+
+[Script]
+cron ${cronExpression} then script("https://cdn.jsdelivr.net/gh/hahapkpk/tools@13ca1e6/cmcc-checkin/cmcc-wedrecharge.loon.js", {${jwtToken}, ${token}, ${yx}, ${userCheckId}, ${provinceCode}, ${cityCode}, ${activityId}, ${pageId}, ${channelId}, ${taskId}, ${node}, ${force}}) with enable=${enabled}, timeout=300, tag="周三充值日打卡"
+generic then script("https://cdn.jsdelivr.net/gh/hahapkpk/tools@13ca1e6/cmcc-checkin/cmcc-wedrecharge.loon.js", {${jwtToken}, ${token}, ${yx}, ${userCheckId}, ${provinceCode}, ${cityCode}, ${activityId}, ${pageId}, ${channelId}, ${taskId}, ${node}, ${force}}) with enable=${enabled}, timeout=300, tag="周三充值日打卡（手动测试）", img_url="checkmark.circle.system"
+http-request ^https?://wx\.10086\.cn/qwhdsso/appTokenLogin script-path=https://cdn.jsdelivr.net/gh/hahapkpk/tools@13ca1e6/cmcc-checkin/cmcc-capture.loon.js, requires-body=true, timeout=20, tag="中国移动登录凭据抓取"
+
+[MITM]
+hostname = wx.10086.cn
