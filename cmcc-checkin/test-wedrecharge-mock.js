@@ -11,6 +11,16 @@ function assert(condition, message) {
   if (!condition) throw new Error("ASSERT FAILED: " + message);
 }
 
+function todayKey() {
+  const now = new Date();
+  const pad = (value) => String(value).padStart(2, "0");
+  return (
+    String(now.getFullYear()) +
+    pad(now.getMonth() + 1) +
+    pad(now.getDate())
+  );
+}
+
 function run(options) {
   options = options || {};
   const store = Object.assign(
@@ -222,6 +232,10 @@ function runSuccessTest() {
       result.notifications[0].subtitle === "打卡成功",
     "success notification should be sent"
   );
+  assert(
+    result.store.cmcc_wed_signed_date === todayKey(),
+    "successful run should record today's signed date"
+  );
 }
 
 function runNotSignedTest() {
@@ -259,8 +273,24 @@ function runArgumentTest() {
   );
 }
 
+function runSkipSignedTest() {
+  const result = run({
+    store: { cmcc_wed_signed_date: todayKey() },
+  });
+  assert(
+    result.requests.length === 0,
+    "already signed today should skip all requests"
+  );
+  assert(result.doneCount === 1, "skip should finish once");
+  assert(
+    result.notifications.length === 0,
+    "skip should not notify"
+  );
+}
+
 runSuccessTest();
 runNotSignedTest();
 runArgumentTest();
+runSkipSignedTest();
 
-console.log("wedrecharge mock tests passed: 3 scenarios");
+console.log("wedrecharge mock tests passed: 4 scenarios");

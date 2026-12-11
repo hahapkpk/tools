@@ -40,6 +40,8 @@ var KEY_REFRESH_BODY = "cmcc_refresh_body";
 var KEY_REFRESH_XS = "cmcc_refresh_xs";
 var KEY_REFRESH_XQEN = "cmcc_refresh_xqen";
 var KEY_REFRESH_UA = "cmcc_refresh_ua";
+var KEY_SIGNED_DATE = "cmcc_wed_signed_date";
+var KEY_FAIL_NOTIFY = "cmcc_wed_fail_notify";
 
 var finished = false;
 
@@ -65,7 +67,19 @@ function fail(step, reason, detail) {
   var message = step + "：" + reason;
   if (detail) message += "\n" + String(detail).slice(0, 300);
   log("FAIL " + message);
-  notify("周三充值日打卡失败", step, message);
+  var now = Date.now();
+  var last = Number(readStore(KEY_FAIL_NOTIFY) || 0);
+  if (!last || now - last > 2 * 60 * 60 * 1000) {
+    writeStore(KEY_FAIL_NOTIFY, String(now));
+    notify(
+      "周三充值日打卡失败",
+      step,
+      message +
+        "\n登录态可能已失效：打开一次中国移动 App，脚本会在下次重试时自动补签。"
+    );
+  } else {
+    log("failure notification throttled");
+  }
   finish();
 }
 
@@ -744,6 +758,8 @@ function step5(settings, pageUrl) {
         String(info.isTodaySign) === "1" ||
         String(info.isTodaySign) === "true";
       if (signed) {
+        writeStore(KEY_SIGNED_DATE, today());
+        writeStore(KEY_FAIL_NOTIFY, "");
         notify(
           "周三充值日打卡",
           "打卡成功",
@@ -765,6 +781,10 @@ function step5(settings, pageUrl) {
 }
 
 function main() {
+  if (readStore(KEY_SIGNED_DATE) === today()) {
+    log("今日已打卡，跳过本次重试");
+    return finish();
+  }
   var argument =
     typeof $argument === "undefined" ? null : $argument;
   var settings = loadSettings(argument);
