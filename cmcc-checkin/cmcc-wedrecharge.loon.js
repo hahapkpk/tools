@@ -1,0 +1,616 @@
+/**
+ * 中国移动「周三充值日」连续打卡（Loon Cron Script）
+ *
+ * 仓库：https://github.com/hahapkpk/tools
+ *
+ * 流程：
+ * 1. 用已保存的 jwt/token 登录 qwhdsso，拿到活动页 URL；
+ * 2. 打开活动页，取得 HLWHD_SESSION_TOKEN；
+ * 3. 调用 signFinishTask 完成「浏览签到活动页面」打卡；
+ * 4. 调用 querySignActInfo 确认 isTodaySign=1。
+ */
+
+var DEFAULT_ACTIVITY_ID = "1024101716";
+var DEFAULT_PAGE_ID = "1849008675699650560";
+var DEFAULT_CHANNEL_ID = "P00000144919";
+var DEFAULT_TASK_ID = "llym";
+var SSO_BASE = "https://wx.10086.cn/qwhdsso";
+var ACT_BASE =
+  "https://wx.10086.cn/hlwyxhdhub/act-wedrecharge/";
+var API_BASE =
+  "https://wx.10086.cn/hlwyxhdhub/api/wedrecharge/";
+var USER_AGENT =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) " +
+  "AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148/wkwebview " +
+  "leadeon/12.5.9/CMCCIT";
+var REQUEST_TIMEOUT = 20000;
+
+var KEY_JWT = "cmcc_jwt_token";
+var KEY_TOKEN = "cmcc_session_token";
+var KEY_YX = "cmcc_yx";
+var KEY_CHECK_ID = "cmcc_user_check_id";
+var KEY_PROVINCE = "cmcc_province_code";
+var KEY_CITY = "cmcc_city_code";
+var KEY_NODE = "cmcc_node";
+var KEY_ARG_JWT = "cmcc_arg_jwt";
+var KEY_ARG_TOKEN = "cmcc_arg_token";
+
+var finished = false;
+
+function log(message) {
+  console.log("[CMCC-WED] " + message);
+}
+
+function finish() {
+  if (finished) return;
+  finished = true;
+  $done();
+}
+
+function notify(title, subtitle, body) {
+  try {
+    $notification.post(title, subtitle, body);
+  } catch (error) {
+    log("notification failed: " + error);
+  }
+}
+
+function fail(step, reason, detail) {
+  var message = step + "：" + reason;
+  if (detail) message += "\n" + String(detail).slice(0, 300);
+  log("FAIL " + message);
+  notify("周三充值日打卡失败", step, message);
+  finish();
+}
+
+function toText(value) {
+  if (value === null || value === undefined) return "";
+  return String(value).replace(/^\s+|\s+$/g, "");
+}
+
+function toBool(value) {
+  if (value === true) return true;
+  if (value === false || value === null || value === undefined) {
+    return false;
+  }
+  var text = String(value).toLowerCase();
+  return text === "true" || text === "1";
+}
+
+function bodyText(data) {
+  if (data === null || data === undefined) return "";
+  if (typeof data === "string") return data;
+  if (
+    typeof ArrayBuffer !== "undefined" &&
+    data instanceof ArrayBuffer
+  ) {
+    data = new Uint8Array(data);
+  }
+  if (typeof TextDecoder !== "undefined") {
+    try {
+      return new TextDecoder("utf-8").decode(data);
+    } catch (error) {
+      // fall through
+    }
+  }
+  var binary = "";
+  for (var i = 0; i < data.length; i++) {
+    binary += String.fromCharCode(data[i]);
+  }
+  try {
+    return decodeURIComponent(escape(binary));
+  } catch (error) {
+    return binary;
+  }
+}
+
+function headerValue(headers, name) {
+  if (!headers) return "";
+  var target = String(name).toLowerCase();
+  for (var key in headers) {
+    if (!Object.prototype.hasOwnProperty.call(headers, key)) continue;
+    if (String(key).toLowerCase() !== target) continue;
+    return String(headers[key] || "");
+  }
+  return "";
+}
+
+function pad2(value) {
+  return value < 10 ? "0" + value : String(value);
+}
+
+function today() {
+  var now = new Date();
+  return (
+    String(now.getFullYear()) +
+    pad2(now.getMonth() + 1) +
+    pad2(now.getDate())
+  );
+}
+
+function parseArgument(argument) {
+  if (argument === null || argument === undefined) return {};
+  if (typeof argument === "object") return argument;
+  var text = toText(argument);
+  if (!text) return {};
+  if (text.charAt(0) === "{") {
+    try {
+      return JSON.parse(text);
+    } catch (error) {
+      log("argument JSON parse failed: " + error);
+      return {};
+    }
+  }
+  var result = {};
+  var pairs = text.split("&");
+  for (var i = 0; i < pairs.length; i++) {
+    var index = pairs[i].indexOf("=");
+    if (index <= 0) continue;
+    result[decodeURIComponent(pairs[i].slice(0, index))] =
+      decodeURIComponent(pairs[i].slice(index + 1));
+  }
+  return result;
+}
+
+function readStore(key) {
+  var value = $persistentStore.read(key);
+  return value === null || value === undefined ? "" : String(value);
+}
+
+function writeStore(key, value) {
+  try {
+    $persistentStore.write(String(value), key);
+  } catch (error) {
+    log("persistentStore write failed: " + error);
+  }
+}
+
+function request(method, options, callback, retried) {
+  options.timeout = options.timeout || REQUEST_TIMEOUT;
+  if (options["auto-cookie"] === undefined) {
+    options["auto-cookie"] = true;
+  }
+  options["auto-redirect"] = true;
+  options.insecure = true;
+  options.alpn = "h1";
+  if (!options.node) options.node = "DIRECT";
+  $httpClient[method](options, function (error, response, data) {
+    if (error && !retried) {
+      log("request error, retry once: " + error);
+      setTimeout(function () {
+        request(method, options, callback, true);
+      }, 2000);
+      return;
+    }
+    callback(error, response, data);
+  });
+}
+
+function resolveLoginUrl(ssoUrl, loginPath) {
+  if (/^https?:\/\//i.test(loginPath)) return loginPath;
+  var match = /^(https?):\/\/([^/]+)(\/[^?#]*)?/.exec(ssoUrl);
+  if (!match) return loginPath;
+  var scheme = match[1];
+  var host = match[2];
+  var basePath = match[3] || "/";
+  var segments = basePath.split("/");
+  var contextPath = "";
+  for (var i = 0; i < segments.length; i++) {
+    if (segments[i]) {
+      contextPath = "/" + segments[i];
+      break;
+    }
+  }
+  var path =
+    loginPath.charAt(0) === "/" ? loginPath : "/" + loginPath;
+  if (contextPath && path.indexOf(contextPath + "/") === 0) {
+    return scheme + "://" + host + path;
+  }
+  return scheme + "://" + host + contextPath + path;
+}
+
+function absoluteUrl(url) {
+  if (!url) return "";
+  if (/^https?:\/\//i.test(url)) return url;
+  if (url.charAt(0) === "/") return "https://wx.10086.cn" + url;
+  return "https://wx.10086.cn/" + url;
+}
+
+function applySecret(field, storeKey, argKey, arg, settings, force) {
+  var incoming = toText(arg[field]);
+  if (!incoming) return;
+  var lastArgument = readStore(argKey);
+  if (
+    force ||
+    !settings[field] ||
+    (lastArgument && incoming !== lastArgument)
+  ) {
+    settings[field] = incoming;
+    writeStore(storeKey, incoming);
+    writeStore(argKey, incoming);
+    log(field + " updated from argument");
+  }
+}
+
+function fieldState(value) {
+  var text = toText(value);
+  if (!text) return "缺失";
+  return "已获取(" + text.length + "位)";
+}
+
+function settingsStatus(settings) {
+  return [
+    "jwtToken: " + fieldState(settings.jwtToken),
+    "token: " + fieldState(settings.token),
+    "yx: " + fieldState(settings.yx),
+    "userCheckId: " + fieldState(settings.userCheckId),
+    "活动ID: " + settings.activityId,
+    "pageId: " + settings.pageId,
+    "channelId: " + settings.channelId,
+    "taskId: " + settings.taskId,
+  ].join("\n");
+}
+
+function loadSettings(argument) {
+  var arg = parseArgument(argument);
+  var settings = {
+    jwtToken: readStore(KEY_JWT),
+    token: readStore(KEY_TOKEN),
+    yx: readStore(KEY_YX),
+    userCheckId: readStore(KEY_CHECK_ID),
+    provinceCode: readStore(KEY_PROVINCE) || "270",
+    cityCode: readStore(KEY_CITY) || "0712",
+    activityId: toText(arg.activityId) || DEFAULT_ACTIVITY_ID,
+    pageId: toText(arg.pageId) || DEFAULT_PAGE_ID,
+    channelId: toText(arg.channelId) || DEFAULT_CHANNEL_ID,
+    taskId: toText(arg.taskId) || DEFAULT_TASK_ID,
+    node: readStore(KEY_NODE) || "DIRECT",
+  };
+  var force = toBool(arg.force || $persistentStore.read("force"));
+
+  if (toText(arg.yx)) {
+    settings.yx = toText(arg.yx);
+    writeStore(KEY_YX, settings.yx);
+  }
+  if (toText(arg.userCheckId)) {
+    settings.userCheckId = toText(arg.userCheckId);
+    writeStore(KEY_CHECK_ID, settings.userCheckId);
+  }
+  if (toText(arg.provinceCode)) {
+    settings.provinceCode = toText(arg.provinceCode);
+    writeStore(KEY_PROVINCE, settings.provinceCode);
+  }
+  if (toText(arg.cityCode)) {
+    settings.cityCode = toText(arg.cityCode);
+    writeStore(KEY_CITY, settings.cityCode);
+  }
+  if (toText(arg.node)) {
+    settings.node = toText(arg.node);
+    writeStore(KEY_NODE, settings.node);
+  }
+
+  applySecret("jwtToken", KEY_JWT, KEY_ARG_JWT, arg, settings, force);
+  applySecret("token", KEY_TOKEN, KEY_ARG_TOKEN, arg, settings, force);
+
+  log("凭据状态\n" + settingsStatus(settings));
+  return settings;
+}
+
+function actUrl(settings) {
+  var url =
+    ACT_BASE +
+    encodeURIComponent(settings.activityId) +
+    "?pageId=" +
+    encodeURIComponent(settings.pageId) +
+    "&channelId=" +
+    encodeURIComponent(settings.channelId) +
+    "&yx=" +
+    encodeURIComponent(toText(settings.yx));
+  return url;
+}
+
+function ssoLoginUrl(settings) {
+  return (
+    SSO_BASE +
+    "/login?dlwmh=true&actUrl=" +
+    encodeURIComponent(actUrl(settings)) +
+    "&preloginUrl=" +
+    encodeURIComponent(
+      "https://wx.10086.cn/hlwyxhdhub/act-wedrecharge/index.html#/signup"
+    )
+  );
+}
+
+function step1(settings, callback) {
+  log("1/4 open sso login page");
+  request(
+    "get",
+    {
+      url: ssoLoginUrl(settings),
+      headers: {
+        Accept:
+          "text/html,application/xhtml+xml,application/xml;" +
+          "q=0.9,*/*;q=0.8",
+        "User-Agent": USER_AGENT,
+        "Accept-Language": "zh-CN,zh-Hans;q=0.9",
+      },
+      node: settings.node,
+    },
+    function (error, response, data) {
+      if (error) return fail("登录页", String(error));
+      var status = response ? Number(response.status) : 0;
+      if (status !== 200) {
+        return fail("登录页", "HTTP " + status, bodyText(data));
+      }
+      var html = bodyText(data);
+      var match = /var\s+loginPath\s*=\s*['"]([^'"]+)['"]/.exec(
+        html
+      );
+      if (!match) {
+        return fail("登录页", "未找到 loginPath", html);
+      }
+      callback(
+        resolveLoginUrl(
+          ssoLoginUrl(settings),
+          match[1].replace(/&amp;/g, "&")
+        )
+      );
+    }
+  );
+}
+
+function loginOnce(settings, loginUrl, jwtToken, token, callback) {
+  var payload = {
+    jwtToken: jwtToken,
+    token: token,
+    provinceCode: settings.provinceCode,
+    cityCode: settings.cityCode,
+    userCheckId: settings.userCheckId,
+    carrierOperator: "002",
+    appVersionCode: "12.5.9",
+    took: 5,
+  };
+  request(
+    "post",
+    {
+      url: loginUrl,
+      headers: {
+        Accept: "*/*",
+        "Content-Type": "application/json;charset=UTF-8",
+        Origin: "https://wx.10086.cn",
+        "User-Agent": USER_AGENT,
+        Referer: ssoLoginUrl(settings),
+        "Accept-Language": "zh-CN,zh-Hans;q=0.9",
+      },
+      body: JSON.stringify(payload),
+      node: settings.node,
+    },
+    function (error, response, data) {
+      if (error) {
+        return callback({
+          ok: false,
+          reason: String(error),
+          detail: "",
+        });
+      }
+      var status = response ? Number(response.status) : 0;
+      var text = bodyText(data);
+      var result;
+      try {
+        result = JSON.parse(text);
+      } catch (parseError) {
+        return callback({
+          ok: false,
+          reason: "返回非 JSON（HTTP " + status + "）",
+          detail: text,
+        });
+      }
+      if (!result || result.code !== "SUCCESS") {
+        return callback({
+          ok: false,
+          reason:
+            (result && (result.msg || result.code)) || "未知错误",
+          detail: text,
+        });
+      }
+      callback({ ok: true, info: result.data || {}, detail: text });
+    }
+  );
+}
+
+function step2(settings, loginUrl) {
+  var attempts = [];
+  if (settings.jwtToken) {
+    attempts.push({
+      label: "jwt",
+      jwtToken: settings.jwtToken,
+      token: "",
+    });
+  }
+  if (settings.token) {
+    attempts.push({
+      label: "token",
+      jwtToken: null,
+      token: settings.token,
+    });
+  }
+  var index = 0;
+  var lastDetail = "";
+  var lastReason = "";
+
+  function next() {
+    if (index >= attempts.length) {
+      return fail(
+        "登录接口",
+        lastReason || "jwt/token 均登录失败",
+        lastDetail
+      );
+    }
+    var attempt = attempts[index++];
+    log("2/4 appTokenLogin (" + attempt.label + ")");
+    loginOnce(
+      settings,
+      loginUrl,
+      attempt.jwtToken,
+      attempt.token,
+      function (result) {
+        if (!result.ok) {
+          lastReason = result.reason;
+          lastDetail = result.detail;
+          log("login " + attempt.label + " failed: " + result.reason);
+          return next();
+        }
+        var info = result.info || {};
+        if (!info.url) {
+          return fail("登录接口", "缺少活动页 URL", result.detail);
+        }
+        if (info.jwt && String(info.jwt) !== settings.jwtToken) {
+          settings.jwtToken = String(info.jwt);
+          writeStore(KEY_JWT, settings.jwtToken);
+          log("jwtToken rotated and saved");
+        }
+        log("login " + attempt.label + " success");
+        step3(settings, absoluteUrl(String(info.url)));
+      }
+    );
+  }
+
+  next();
+}
+
+function step3(settings, pageUrl) {
+  log("3/4 open activity page");
+  request(
+    "get",
+    {
+      url: pageUrl,
+      headers: {
+        Accept:
+          "text/html,application/xhtml+xml,application/xml;" +
+          "q=0.9,*/*;q=0.8",
+        "User-Agent": USER_AGENT,
+        Referer: ssoLoginUrl(settings),
+        "Accept-Language": "zh-CN,zh-Hans;q=0.9",
+      },
+      node: settings.node,
+    },
+    function (error, response, data) {
+      if (error) return fail("活动页", String(error));
+      var status = response ? Number(response.status) : 0;
+      if (status !== 200) {
+        return fail("活动页", "HTTP " + status, bodyText(data));
+      }
+      log("activity page opened");
+      step4(settings, pageUrl);
+    }
+  );
+}
+
+function step4(settings, pageUrl) {
+  log("4/4 signFinishTask " + settings.taskId);
+  request(
+    "post",
+    {
+      url: API_BASE + "signFinishTask",
+      headers: {
+        Accept: "application/json, text/plain, */*",
+        "Content-Type": "application/json;charset=UTF-8",
+        Origin: "https://wx.10086.cn",
+        Referer: pageUrl,
+        "User-Agent": USER_AGENT,
+        "login-check": "1",
+        "x-requested-with": "XMLHttpRequest",
+      },
+      body: JSON.stringify({ taskId: settings.taskId }),
+      node: settings.node,
+    },
+    function (error, response, data) {
+      if (error) return fail("打卡", String(error));
+      var status = response ? Number(response.status) : 0;
+      var text = bodyText(data);
+      log("sign result HTTP " + status + " " + text.slice(0, 200));
+      step5(settings, pageUrl);
+    }
+  );
+}
+
+function step5(settings, pageUrl) {
+  request(
+    "post",
+    {
+      url: API_BASE + "querySignActInfo",
+      headers: {
+        Accept: "application/json, text/plain, */*",
+        "Content-Type": "application/json;charset=UTF-8",
+        Origin: "https://wx.10086.cn",
+        Referer: pageUrl,
+        "User-Agent": USER_AGENT,
+        "login-check": "1",
+        "x-requested-with": "XMLHttpRequest",
+      },
+      body: "{}",
+      node: settings.node,
+    },
+    function (error, response, data) {
+      if (error) return fail("查询打卡状态", String(error));
+      var status = response ? Number(response.status) : 0;
+      var text = bodyText(data);
+      var result;
+      try {
+        result = JSON.parse(text);
+      } catch (parseError) {
+        return fail(
+          "查询打卡状态",
+          "返回非 JSON（HTTP " + status + "）",
+          text
+        );
+      }
+      var info = (result && result.data) || {};
+      var signed =
+        String(info.isTodaySign) === "1" ||
+        String(info.isTodaySign) === "true";
+      if (signed) {
+        notify(
+          "周三充值日打卡",
+          "打卡成功",
+          "已连续打卡 " +
+            (info.signTimes || "?") +
+            " 天\n" +
+            today()
+        );
+        finish();
+        return;
+      }
+      fail(
+        "查询打卡状态",
+        (result && (result.msg || result.code)) || "未确认打卡成功",
+        text
+      );
+    }
+  );
+}
+
+function main() {
+  var argument =
+    typeof $argument === "undefined" ? null : $argument;
+  var settings = loadSettings(argument);
+  if (!settings.jwtToken && !settings.token) {
+    return fail(
+      "配置",
+      "缺少 jwtToken/token，请先打开中国移动 App 抓取登录凭据",
+      settingsStatus(settings)
+    );
+  }
+  if (!settings.yx || !settings.userCheckId) {
+    return fail(
+      "配置",
+      "缺少 yx/userCheckId，请退出中国移动 App 重新登录抓取",
+      settingsStatus(settings)
+    );
+  }
+  step1(settings, function (loginUrl) {
+    step2(settings, loginUrl);
+  });
+}
+
+main();

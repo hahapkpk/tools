@@ -70,3 +70,12 @@
 - **不要分享自己的 `jwtToken`、`token`、`yx`、`userCheckId` 或 Cookie**，这些等同于账号登录态。
 - 不同省份/不同活动的签到页 `activityId`、`channelId` 可能不同；只要抓取到一次签到页请求，脚本就会自动使用对应值。
 - 对方的 Loon 同样需要安装并信任证书、开启 `wx.10086.cn` 和 `client.app.coc.10086.cn` 的 MITM。
+
+## 周三充值日连续打卡（可选）
+
+这是另一个独立活动，和上面的每日签到插件分开安装、互不影响。
+
+- 默认每天 07:05 执行，复用主插件保存的 `jwtToken`、`token`、`yx`、`userCheckId`。
+- 流程：登录 `qwhdsso` → 打开 `act-wedrecharge` 活动页 → 调用 `signFinishTask` → 用 `querySignActInfo` 的 `isTodaySign=1` 确认成功。
+- 默认参数：活动 `1024101716`、`pageId=1849008675699650560`、`channelId=P00000144919`、`taskId=llym`；如果活动页变化，可在插件参数中修改。
+- 插件自带 `appTokenLogin` 抓取规则；如果主插件已经抓过凭据，可以直接运行手动测试。
