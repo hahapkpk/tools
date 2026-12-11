@@ -75,7 +75,7 @@
 
 这是另一个独立活动，和上面的每日签到插件分开安装、互不影响。
 
-- 安装地址：`https://cdn.jsdelivr.net/gh/hahapkpk/tools@a75b48a/cmcc-checkin/cmcc-wedrecharge.plugin`
+- 安装地址：`https://cdn.jsdelivr.net/gh/hahapkpk/tools@a30cf8d/cmcc-checkin/cmcc-wedrecharge.plugin`
 - 默认每天 07:05 执行，复用主插件保存的 `jwtToken`、`token`、`yx`、`userCheckId`。
 - 流程：登录 `qwhdsso` → 打开 `act-wedrecharge` 活动页 → 调用 `signFinishTask` → 用 `querySignActInfo` 的 `isTodaySign=1` 确认成功。
 - 默认参数：活动 `1024101716`、`pageId=1849008675699650560`、`channelId=P00000144919`、`taskId=llym`；如果活动页变化，可在插件参数中修改。
