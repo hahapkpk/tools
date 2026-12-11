@@ -1,8 +1,8 @@
 #!name = 中国移动每日签到
-#!desc = 每天 07:00 自动为中国移动 APP 签到。自动抓取登录凭据、省份城市、活动与签到接口并保活，jwt/token 自动轮换。
+#!desc = 每天 06:00-11:30 每 30 分钟自动重试中国移动 APP 签到，成功即停止。自动抓取登录凭据、省份城市、活动与签到接口并保活，jwt/token 自动轮换。
 #!author = hahapkpk
 #!homepage = https://github.com/hahapkpk/tools
-#!date = 2026-12-10
+#!date = 2026-12-12
 #!tag = 签到,中国移动
 #!type = normal
 #!system = iOS,iPadOS
@@ -18,19 +18,19 @@ cityCode = input,"",type=string,tag=城市代码,desc=留空自动抓取，抓�
 activityId = input,"",type=string,tag=活动ID,desc=留空自动抓取，抓取失败时填签到页 qwhdmark 后的数字
 channelId = input,"",type=string,tag=渠道ID,desc=留空自动抓取，抓取失败时填签到页 URL 的 channelId
 node = input,"DIRECT",type=string,tag=代理节点,desc=DIRECT 或 Loon 节点名
-cronExpression = input,"0 7 * * *",type=string,tag=执行时间,desc=5 段 Cron，默认每天 07:00
+cronExpression = input,"*/30 6-11 * * *",type=string,tag=重试窗口,desc=5 段 Cron，默认 06:00-11:30 每 30 分钟重试一次
 keepaliveCron = input,"5 * * * *",type=string,tag=保活时间,desc=5 段 Cron，默认每小时第 5 分钟刷新一次 App 会话
 keepaliveEnabled = switch,true,type=boolean,tag=会话保活,desc=开启后每小时保持 App 会话不过夜失效
 enabled = switch,true,type=boolean,tag=启用
 force = switch,false,type=boolean,tag=强制覆盖凭据,desc=更新凭据后如未生效，打开一次
 
 [Script]
-cron ${cronExpression} then script("https://cdn.jsdelivr.net/gh/hahapkpk/tools@1bbc118/cmcc-checkin/cmcc-checkin.loon.js", {${jwtToken}, ${token}, ${yx}, ${userCheckId}, ${provinceCode}, ${cityCode}, ${activityId}, ${channelId}, ${node}, ${force}}) with enable=${enabled}, timeout=300, tag="中国移动签到"
-generic then script("https://cdn.jsdelivr.net/gh/hahapkpk/tools@1bbc118/cmcc-checkin/cmcc-checkin.loon.js", {${jwtToken}, ${token}, ${yx}, ${userCheckId}, ${provinceCode}, ${cityCode}, ${activityId}, ${channelId}, ${node}, ${force}}) with enable=${enabled}, timeout=300, tag="中国移动签到（手动测试）", img_url="checkmark.circle.system"
-cron ${keepaliveCron} then script("https://cdn.jsdelivr.net/gh/hahapkpk/tools@1bbc118/cmcc-checkin/cmcc-keepalive.loon.js", {${node}}) with enable=${keepaliveEnabled}, timeout=60, tag="中国移动会话保活"
-http-request ^https?://client\.app\.coc\.10086\.cn/ script-path=https://cdn.jsdelivr.net/gh/hahapkpk/tools@1bbc118/cmcc-checkin/cmcc-capture.loon.js, requires-body=true, timeout=30, tag="中国移动会话抓取"
-http-request ^https?://wx\.10086\.cn/qwhdsso/appTokenLogin script-path=https://cdn.jsdelivr.net/gh/hahapkpk/tools@1bbc118/cmcc-checkin/cmcc-capture.loon.js, requires-body=true, timeout=20, tag="中国移动登录凭据抓取"
-http-request ^https?://wx\.10086\.cn/qwhdhub/api/mark/mark\d+/domark script-path=https://cdn.jsdelivr.net/gh/hahapkpk/tools@1bbc118/cmcc-checkin/cmcc-capture.loon.js, requires-body=true, timeout=20, tag="中国移动签到接口抓取"
+cron ${cronExpression} then script("https://cdn.jsdelivr.net/gh/hahapkpk/tools@b9988d8/cmcc-checkin/cmcc-checkin.loon.js", {${jwtToken}, ${token}, ${yx}, ${userCheckId}, ${provinceCode}, ${cityCode}, ${activityId}, ${channelId}, ${node}, ${force}}) with enable=${enabled}, timeout=300, tag="中国移动签到"
+generic then script("https://cdn.jsdelivr.net/gh/hahapkpk/tools@b9988d8/cmcc-checkin/cmcc-checkin.loon.js", {${jwtToken}, ${token}, ${yx}, ${userCheckId}, ${provinceCode}, ${cityCode}, ${activityId}, ${channelId}, ${node}, ${force}}) with enable=${enabled}, timeout=300, tag="中国移动签到（手动测试）", img_url="checkmark.circle.system"
+cron ${keepaliveCron} then script("https://cdn.jsdelivr.net/gh/hahapkpk/tools@b9988d8/cmcc-checkin/cmcc-keepalive.loon.js", {${node}}) with enable=${keepaliveEnabled}, timeout=60, tag="中国移动会话保活"
+http-request ^https?://client\.app\.coc\.10086\.cn/ script-path=https://cdn.jsdelivr.net/gh/hahapkpk/tools@b9988d8/cmcc-checkin/cmcc-capture.loon.js, requires-body=true, timeout=30, tag="中国移动会话抓取"
+http-request ^https?://wx\.10086\.cn/qwhdsso/appTokenLogin script-path=https://cdn.jsdelivr.net/gh/hahapkpk/tools@b9988d8/cmcc-checkin/cmcc-capture.loon.js, requires-body=true, timeout=20, tag="中国移动登录凭据抓取"
+http-request ^https?://wx\.10086\.cn/qwhdhub/api/mark/mark\d+/domark script-path=https://cdn.jsdelivr.net/gh/hahapkpk/tools@b9988d8/cmcc-checkin/cmcc-capture.loon.js, requires-body=true, timeout=20, tag="中国移动签到接口抓取"
 
 [MITM]
 hostname = client.app.coc.10086.cn, wx.10086.cn
