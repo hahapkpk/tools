@@ -75,9 +75,17 @@
 
 这是另一个独立活动，和上面的每日签到插件分开安装、互不影响。
 
-- 安装地址：`https://cdn.jsdelivr.net/gh/hahapkpk/tools@f16d29a/cmcc-checkin/cmcc-wedrecharge.plugin`
+- 安装地址：`https://cdn.jsdelivr.net/gh/hahapkpk/tools@c871b86/cmcc-checkin/cmcc-wedrecharge.plugin`
 - 默认 `06:00-11:30` 每 30 分钟重试一次，复用主插件保存的 `jwtToken`、`token`、`yx`、`userCheckId`；成功后在 `cmcc_wed_signed_date` 记录当天日期，后续重试直接跳过。
 - 登录态失效时不会每半小时弹通知，最多 2 小时提醒一次；打开一次中国移动 App 刷新登录态后，下一次重试会自动补签。
-- 流程：登录 `qwhdsso` → 打开 `act-wedrecharge` 活动页 → 调用 `signFinishTask` → 用 `querySignActInfo` 的 `isTodaySign=1` 确认成功。
+- 流程：登录 `qwhdsso` → 打开 `act-wedrecharge` 活动页 → `_pub/rec_login` 注册活动会话 → `signFinishTask` → 用 `querySignActInfo` 的 `isTodaySign=1` 确认成功。
+- `llym` 可能早已完成（`status=2`），只报它不会把今天签上；脚本回读未签时会自动补一个未完成的 `taskType=5` 打卡任务（`ljdk2/4/6/7`），最多写两次，不碰充值/邀请类任务。
 - 默认参数：活动 `1024101716`、`pageId=1849008675699650560`、`channelId=P00000144919`、`taskId=llym`；如果活动页变化，可在插件参数中修改。
 - 插件自带 `appTokenLogin` 抓取规则；如果主插件已经抓过凭据，可以直接运行手动测试。
+
+## 参考项目
+
+- [mli84/cmcc-auto-checkin](https://github.com/mli84/cmcc-auto-checkin)：功能最全的 Python 实现，覆盖每日签到、周三充值日、AI豆等；用 `uamonekeylogin/autoLogin` 现签会话解决登录态闲置过期，`t` 票据约 30 天需重抓一次。
+- [yuriyoung997/cmcc-auto-signin](https://github.com/yuriyoung997/cmcc-auto-signin)：福建版，`cmcc_wed.py` 记录了 `llym` 与 `ljdk*` 的实测差异，并先调 `_pub/rec_login` 注册活动插件会话。
+- [wsng911/CMCC-sign](https://github.com/wsng911/CMCC-sign)：同一套 Python 脚本的青龙面板版本，适合有青龙/容器环境的场景。
+- [ran2360/cmcc-signin](https://github.com/ran2360/cmcc-signin)：Loon 插件思路，仓库当前没有可读取文件，未能核对实现。
