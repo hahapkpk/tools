@@ -127,6 +127,33 @@ function runLoginTest() {
   );
 }
 
+function runWedrechargeNoOverwriteTest() {
+  const request = loginRequest({
+    actUrl:
+      "https://wx.10086.cn/hlwyxhdhub/act-wedrecharge/1024101716" +
+      "?pageId=1849008675699650560&channelId=P00000144919&yx=1391563122",
+  });
+  request.headers.Referer =
+    "https://wx.10086.cn/hlwyxhdhub/act-wedrecharge/1024101716" +
+    "?pageId=1849008675699650560&channelId=P00000144919&yx=1391563122";
+  const result = run(request, {
+    cmcc_activity_id: "1021122301",
+    cmcc_channel_id: "P00000132551",
+  });
+  assert(
+    result.store.cmcc_jwt_token === "jwt-from-app",
+    "wedrecharge login should still refresh jwtToken"
+  );
+  assert(
+    result.store.cmcc_activity_id === "1021122301",
+    "wedrecharge must not overwrite the daily activityId"
+  );
+  assert(
+    result.store.cmcc_channel_id === "P00000132551",
+    "wedrecharge must not overwrite the daily channelId"
+  );
+}
+
 function runCookieYxTest() {
   const request = loginRequest();
   request.headers.Referer = "https://wx.10086.cn/";
@@ -564,6 +591,7 @@ function runKeepaliveCookieTest() {
 }
 
 runLoginTest();
+runWedrechargeNoOverwriteTest();
 runCookieYxTest();
 runUrlYxTest();
 runBodyYxTest();
@@ -580,4 +608,4 @@ runCheckinActivityUrlTest();
 runCheckinStatusTest();
 runKeepaliveCookieTest();
 
-console.log("capture mock tests passed: 15 scenarios + storage contract");
+console.log("capture mock tests passed: 16 scenarios + storage contract");

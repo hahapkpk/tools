@@ -151,6 +151,12 @@ function captureLogin(url, headers, cookie) {
   var data = jsonBody($request.body);
   var stored = [];
   var info = {};
+  var isWedrecharge =
+    /act-wedrecharge/i.test(referer) ||
+    /act-wedrecharge/i.test(url) ||
+    (data &&
+      data.actUrl &&
+      /act-wedrecharge/i.test(String(data.actUrl)));
 
   mergeActivity(info, referer);
   mergeActivity(info, url);
@@ -165,11 +171,13 @@ function captureLogin(url, headers, cookie) {
       info.channelId = String(data.channelId);
     }
   }
-  if (writeValue("cmcc_activity_id", info.activityId)) {
-    stored.push("activityId");
-  }
-  if (writeValue("cmcc_channel_id", info.channelId)) {
-    stored.push("channelId");
+  if (!isWedrecharge) {
+    if (writeValue("cmcc_activity_id", info.activityId)) {
+      stored.push("activityId");
+    }
+    if (writeValue("cmcc_channel_id", info.channelId)) {
+      stored.push("channelId");
+    }
   }
 
   if (!data) {
