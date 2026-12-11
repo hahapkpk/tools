@@ -1,5 +1,5 @@
 #!name = 中国移动周三充值日打卡
-#!desc = 每天 07:05 自动完成中国移动「周三充值日」连续打卡。复用主插件保存的登录凭据，自动登录、打开活动页并确认打卡结果。
+#!desc = 每天 06:00-11:30 每 30 分钟自动重试中国移动「周三充值日」连续打卡，成功即停止。复用主插件保存的登录凭据，自动登录、打开活动页并确认打卡结果。
 #!author = hahapkpk
 #!homepage = https://github.com/hahapkpk/tools
 #!date = 2026-12-11
@@ -20,13 +20,13 @@ pageId = input,"",type=string,tag=PageId,desc=留空使用默认 184900867569965
 channelId = input,"",type=string,tag=渠道ID,desc=留空使用默认 P00000144919
 taskId = input,"",type=string,tag=任务ID,desc=留空使用默认 llym
 node = input,"DIRECT",type=string,tag=代理节点,desc=DIRECT 或 Loon 节点名
-cronExpression = input,"5 7 * * *",type=string,tag=执行时间,desc=5 段 Cron，默认每天 07:05
+cronExpression = input,"*/30 6-11 * * *",type=string,tag=重试窗口,desc=5 段 Cron，默认 06:00-11:30 每 30 分钟重试一次
 enabled = switch,true,type=boolean,tag=启用
 force = switch,false,type=boolean,tag=强制覆盖凭据,desc=更新凭据后如未生效，打开一次
 
 [Script]
-cron ${cronExpression} then script("https://cdn.jsdelivr.net/gh/hahapkpk/tools@451cac0/cmcc-checkin/cmcc-wedrecharge.loon.js", {${jwtToken}, ${token}, ${yx}, ${userCheckId}, ${provinceCode}, ${cityCode}, ${activityId}, ${pageId}, ${channelId}, ${taskId}, ${node}, ${force}}) with enable=${enabled}, timeout=300, tag="周三充值日打卡"
-generic then script("https://cdn.jsdelivr.net/gh/hahapkpk/tools@451cac0/cmcc-checkin/cmcc-wedrecharge.loon.js", {${jwtToken}, ${token}, ${yx}, ${userCheckId}, ${provinceCode}, ${cityCode}, ${activityId}, ${pageId}, ${channelId}, ${taskId}, ${node}, ${force}}) with enable=${enabled}, timeout=300, tag="周三充值日打卡（手动测试）", img_url="checkmark.circle.system"
+cron ${cronExpression} then script("https://cdn.jsdelivr.net/gh/hahapkpk/tools@7307b86/cmcc-checkin/cmcc-wedrecharge.loon.js", {${jwtToken}, ${token}, ${yx}, ${userCheckId}, ${provinceCode}, ${cityCode}, ${activityId}, ${pageId}, ${channelId}, ${taskId}, ${node}, ${force}}) with enable=${enabled}, timeout=300, tag="周三充值日打卡"
+generic then script("https://cdn.jsdelivr.net/gh/hahapkpk/tools@7307b86/cmcc-checkin/cmcc-wedrecharge.loon.js", {${jwtToken}, ${token}, ${yx}, ${userCheckId}, ${provinceCode}, ${cityCode}, ${activityId}, ${pageId}, ${channelId}, ${taskId}, ${node}, ${force}}) with enable=${enabled}, timeout=300, tag="周三充值日打卡（手动测试）", img_url="checkmark.circle.system"
 http-request ^https?://wx\.10086\.cn/qwhdsso/appTokenLogin script-path=https://cdn.jsdelivr.net/gh/hahapkpk/tools@1bbc118/cmcc-checkin/cmcc-capture.loon.js, requires-body=true, timeout=20, tag="中国移动登录凭据抓取"
 
 [MITM]
