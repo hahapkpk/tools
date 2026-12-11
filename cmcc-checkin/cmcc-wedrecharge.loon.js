@@ -688,13 +688,51 @@ function step3(settings, pageUrl) {
         return fail("活动页", "HTTP " + status, bodyText(data));
       }
       log("activity page opened");
-      step4(settings, pageUrl);
+      recLogin(settings, pageUrl, function () {
+        step4(settings, pageUrl);
+      });
+    }
+  );
+}
+
+function recLogin(settings, pageUrl, callback) {
+  log("3.5/5 rec_login");
+  request(
+    "get",
+    {
+      url: API_BASE + "_pub/rec_login",
+      headers: {
+        Accept: "application/json, text/plain, */*",
+        Referer: pageUrl,
+        "User-Agent": USER_AGENT,
+        "x-requested-with": "XMLHttpRequest",
+      },
+      node: settings.node,
+    },
+    function (error, response, data) {
+      if (error) {
+        log("rec_login error: " + error);
+      } else {
+        log(
+          "rec_login HTTP " +
+            (response ? response.status : 0) +
+            " " +
+            bodyText(data).slice(0, 120)
+        );
+      }
+      callback();
     }
   );
 }
 
 function step4(settings, pageUrl) {
   log("4/5 signFinishTask " + settings.taskId);
+  signTask(settings, pageUrl, settings.taskId, function () {
+    verify(settings, pageUrl, true);
+  });
+}
+
+function signTask(settings, pageUrl, taskId, callback) {
   request(
     "post",
     {
@@ -708,20 +746,51 @@ function step4(settings, pageUrl) {
         "login-check": "1",
         "x-requested-with": "XMLHttpRequest",
       },
-      body: JSON.stringify({ taskId: settings.taskId }),
+      body: JSON.stringify({ taskId: taskId }),
       node: settings.node,
     },
     function (error, response, data) {
       if (error) return fail("打卡", String(error));
       var status = response ? Number(response.status) : 0;
       var text = bodyText(data);
-      log("sign result HTTP " + status + " " + text.slice(0, 200));
-      step5(settings, pageUrl);
+      log(
+        "sign " +
+          taskId +
+          " HTTP " +
+          status +
+          " " +
+          text.slice(0, 200)
+      );
+      callback();
     }
   );
 }
 
-function step5(settings, pageUrl) {
+function pickClockTask(info) {
+  var tasks = info && info.taskList;
+  if (tasks && !Array.isArray(tasks)) {
+    tasks = tasks.taskList || tasks.tasks || [];
+  }
+  if (!Array.isArray(tasks)) return "";
+  var skip = { yqyh: 1, czhf: 1, dlhd: 1 };
+  var candidates = [];
+  for (var i = 0; i < tasks.length; i++) {
+    var task = tasks[i];
+    if (!task || !task.taskId) continue;
+    if (String(task.taskType) !== "5") continue;
+    if (String(task.status) === "2") continue;
+    if (skip[String(task.taskId)]) continue;
+    candidates.push(task);
+  }
+  candidates.sort(function (a, b) {
+    return Number(a.order || 99) - Number(b.order || 99);
+  });
+  return candidates.length
+    ? String(candidates[0].taskId)
+    : "";
+}
+
+function verify(settings, pageUrl, allowRetry) {
   log("5/5 querySignActInfo");
   request(
     "post",
@@ -770,6 +839,24 @@ function step5(settings, pageUrl) {
         );
         finish();
         return;
+      }
+      if (allowRetry) {
+        var nextTask = pickClockTask(info);
+        if (nextTask) {
+          log(
+            "llym 未生效，补打卡任务 " +
+              nextTask +
+              "（taskType=5）"
+          );
+          return signTask(
+            settings,
+            pageUrl,
+            nextTask,
+            function () {
+              verify(settings, pageUrl, false);
+            }
+          );
+        }
       }
       fail(
         "查询打卡状态",

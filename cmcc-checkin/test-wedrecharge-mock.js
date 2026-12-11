@@ -42,9 +42,17 @@ function run(options) {
   const requests = [];
   const notifications = [];
   let doneCount = 0;
+  let queryCount = 0;
 
   function reply(url, method, body) {
     requests.push({ url, method, body });
+    if (url.indexOf("/_pub/rec_login") >= 0) {
+      return [
+        null,
+        { status: 200, headers: {} },
+        JSON.stringify({ code: "0", msg: "success", data: {} }),
+      ];
+    }
     if (url.indexOf("/refreshSession") >= 0) {
       return [
         null,
@@ -114,16 +122,43 @@ function run(options) {
       ];
     }
     if (url.indexOf("/querySignActInfo") >= 0) {
+      queryCount += 1;
+      const signed = options.signedFirst
+        ? queryCount > 1
+        : options.signed !== false;
+      const data = {
+        isTodaySign: signed ? "1" : "0",
+        signTimes: signed ? "2" : "1",
+      };
+      if (!signed && options.clockTask) {
+        data.taskList = [
+          {
+            taskId: "llym",
+            taskType: "1",
+            status: "2",
+            order: 1,
+          },
+          {
+            taskId: "ljdk2",
+            taskType: "5",
+            status: "0",
+            order: 2,
+          },
+          {
+            taskId: "czhf",
+            taskType: "5",
+            status: "0",
+            order: 3,
+          },
+        ];
+      }
       return [
         null,
         { status: 200, headers: {} },
         JSON.stringify({
           code: "0",
           msg: "success",
-          data: {
-            isTodaySign: options.signed === false ? "0" : "1",
-            signTimes: "2",
-          },
+          data,
         }),
       ];
     }
@@ -203,6 +238,16 @@ function runSuccessTest() {
     ),
     "should call appTokenLogin"
   );
+  const recIndex = result.requests.findIndex(
+    (item) => item.url.indexOf("/_pub/rec_login") >= 0
+  );
+  const signIndex = result.requests.findIndex(
+    (item) => item.url.indexOf("/signFinishTask") >= 0
+  );
+  assert(
+    recIndex >= 0 && recIndex < signIndex,
+    "rec_login should run before signFinishTask"
+  );
   const sign = result.requests.find(
     (item) => item.url.indexOf("/signFinishTask") >= 0
   );
@@ -273,6 +318,30 @@ function runArgumentTest() {
   );
 }
 
+function runClockFallbackTest() {
+  const result = run({ signedFirst: true, clockTask: true });
+  const signTasks = result.requests
+    .filter((item) => item.url.indexOf("/signFinishTask") >= 0)
+    .map((item) => JSON.parse(item.body).taskId);
+  assert(
+    signTasks[0] === "llym",
+    "first sign attempt should be llym"
+  );
+  assert(
+    signTasks[1] === "ljdk2",
+    "fallback should pick the first pending taskType=5 task"
+  );
+  assert(
+    signTasks.indexOf("czhf") < 0,
+    "recharge task must be skipped"
+  );
+  assert(
+    result.notifications.length === 1 &&
+      result.notifications[0].subtitle === "打卡成功",
+    "fallback should confirm success after re-query"
+  );
+}
+
 function runSkipSignedTest() {
   const result = run({
     store: { cmcc_wed_signed_date: todayKey() },
@@ -291,6 +360,7 @@ function runSkipSignedTest() {
 runSuccessTest();
 runNotSignedTest();
 runArgumentTest();
+runClockFallbackTest();
 runSkipSignedTest();
 
-console.log("wedrecharge mock tests passed: 4 scenarios");
+console.log("wedrecharge mock tests passed: 5 scenarios");
