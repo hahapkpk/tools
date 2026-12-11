@@ -41,6 +41,8 @@ var KEY_REFRESH_XS = "cmcc_refresh_xs";
 var KEY_REFRESH_XQEN = "cmcc_refresh_xqen";
 var KEY_REFRESH_UA = "cmcc_refresh_ua";
 var KEY_REFRESH_COOKIE = "cmcc_refresh_cookie";
+var KEY_SIGNED_DATE = "cmcc_checkin_date";
+var KEY_FAIL_NOTIFY = "cmcc_checkin_fail_notify";
 
 var finished = false;
 
@@ -66,8 +68,25 @@ function fail(step, reason, detail) {
   var message = step + "：" + reason;
   if (detail) message += "\n" + String(detail).slice(0, 300);
   log("FAIL " + message);
-  notify("中国移动签到失败", step, message);
+  var now = Date.now();
+  var last = Number(readStore(KEY_FAIL_NOTIFY) || 0);
+  if (!last || now - last > 2 * 60 * 60 * 1000) {
+    writeStore(KEY_FAIL_NOTIFY, String(now));
+    notify(
+      "中国移动签到失败",
+      step,
+      message +
+        "\n登录态可能已失效：打开一次中国移动 App，脚本会在早间重试窗口自动补签。"
+    );
+  } else {
+    log("failure notification throttled");
+  }
   finish();
+}
+
+function markSigned(date) {
+  writeStore(KEY_SIGNED_DATE, date);
+  writeStore(KEY_FAIL_NOTIFY, "");
 }
 
 function toText(value) {
@@ -776,6 +795,7 @@ function step4(settings, date) {
       var result = classify(text, status);
       log("result " + result + " " + text.slice(0, 300));
       if (result === "already") {
+        markSigned(date);
         notify(
           "中国移动签到",
           "今日已签到",
@@ -783,6 +803,7 @@ function step4(settings, date) {
         );
         finish();
       } else if (result === "success") {
+        markSigned(date);
         notify(
           "中国移动签到",
           "签到成功",
@@ -804,6 +825,10 @@ function step4(settings, date) {
 }
 
 function main() {
+  if (readStore(KEY_SIGNED_DATE) === today()) {
+    log("今日已签到，跳过本次重试");
+    return finish();
+  }
   var argument =
     typeof $argument === "undefined" ? null : $argument;
   var settings = loadSettings(argument);

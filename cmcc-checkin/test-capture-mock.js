@@ -590,6 +590,288 @@ function runKeepaliveCookieTest() {
   );
 }
 
+function runCheckinSkipSignedDateTest() {
+  const checkinSource = fs.readFileSync(
+    path.join(__dirname, "cmcc-checkin.loon.js"),
+    "utf8"
+  );
+  const now = new Date();
+  const today =
+    String(now.getFullYear()) +
+    String(now.getMonth() + 1).padStart(2, "0") +
+    String(now.getDate()).padStart(2, "0");
+  const store = {
+    cmcc_checkin_date: today,
+    cmcc_jwt_token: "jwt-from-store",
+    cmcc_session_token: "token-from-store",
+    cmcc_yx: "yx-from-store",
+    cmcc_user_check_id: "check-id-from-store",
+  };
+  const notifications = [];
+  let requests = 0;
+  let doneCount = 0;
+  const sandbox = {
+    $argument: {},
+    $persistentStore: {
+      read(key) {
+        return Object.prototype.hasOwnProperty.call(store, key)
+          ? store[key]
+          : null;
+      },
+      write(value, key) {
+        store[key] = String(value);
+        return true;
+      },
+    },
+    $httpClient: {
+      get() {
+        requests += 1;
+        throw new Error("signed date must skip all requests");
+      },
+      post() {
+        requests += 1;
+        throw new Error("signed date must skip all requests");
+      },
+    },
+    $notification: {
+      post(title, subtitle, body) {
+        notifications.push({ title, subtitle, body });
+      },
+    },
+    $done() {
+      doneCount += 1;
+    },
+    console: { log() {} },
+    setTimeout,
+    Date,
+    Math,
+    JSON,
+    String,
+    Number,
+    Object,
+    RegExp,
+    Error,
+    encodeURIComponent,
+    decodeURIComponent,
+    escape,
+    TextDecoder,
+    TextEncoder,
+    Uint8Array,
+    ArrayBuffer,
+  };
+  vm.runInNewContext(checkinSource, sandbox, {
+    filename: "cmcc-checkin.loon.js",
+  });
+  assert(requests === 0, "signed date should skip every HTTP request");
+  assert(notifications.length === 0, "signed date should not notify");
+  assert(doneCount === 1, "signed date should finish once");
+}
+
+function runCheckinSuccessMarksDateTest() {
+  const checkinSource = fs.readFileSync(
+    path.join(__dirname, "cmcc-checkin.loon.js"),
+    "utf8"
+  );
+  const now = new Date();
+  const today =
+    String(now.getFullYear()) +
+    String(now.getMonth() + 1).padStart(2, "0") +
+    String(now.getDate()).padStart(2, "0");
+  const store = {
+    cmcc_jwt_token: "jwt-from-store",
+    cmcc_session_token: "token-from-store",
+    cmcc_yx: "yx-from-store",
+    cmcc_user_check_id: "check-id-from-store",
+    cmcc_activity_id: "1021122301",
+    cmcc_channel_id: "P00000132551",
+  };
+  const notifications = [];
+  const requests = [];
+  let doneCount = 0;
+  const sandbox = {
+    $argument: {},
+    $persistentStore: {
+      read(key) {
+        return Object.prototype.hasOwnProperty.call(store, key)
+          ? store[key]
+          : null;
+      },
+      write(value, key) {
+        store[key] = String(value);
+        return true;
+      },
+    },
+    $httpClient: {
+      get(options, callback) {
+        requests.push(options.url);
+        if (options.url.indexOf("/qwhdsso/login") >= 0) {
+          callback(
+            null,
+            { status: 200, headers: {} },
+            '<script>var loginPath = "/qwhdsso/appTokenLogin?sid=test";</script>'
+          );
+          return;
+        }
+        if (options.url.indexOf("/qwhdmark/") >= 0) {
+          callback(
+            null,
+            {
+              status: 200,
+              headers: {
+                "set-cookie":
+                  "QWHD_SESSION_TOKEN=session-from-page; Path=/; HttpOnly",
+              },
+            },
+            "<html>check-in page</html>"
+          );
+          return;
+        }
+        callback(null, { status: 500, headers: {} }, "unexpected get");
+      },
+      post(options, callback) {
+        requests.push(options.url);
+        if (options.url.indexOf("appTokenLogin") >= 0) {
+          callback(
+            null,
+            { status: 200, headers: {} },
+            JSON.stringify({
+              code: "SUCCESS",
+              data: {
+                url:
+                  "https://wx.10086.cn/qwhdhub/qwhdmark/1021122301" +
+                  "?channelId=P00000132551&yx=yx-from-store",
+                jwt: "rotated-jwt",
+              },
+            })
+          );
+          return;
+        }
+        if (options.url.indexOf("/domark") >= 0) {
+          callback(
+            null,
+            { status: 200, headers: {} },
+            JSON.stringify({
+              code: "SUCCESS",
+              success: true,
+              msg: "签到成功",
+              data: null,
+            })
+          );
+          return;
+        }
+        callback(null, { status: 500, headers: {} }, "unexpected post");
+      },
+    },
+    $notification: {
+      post(title, subtitle, body) {
+        notifications.push({ title, subtitle, body });
+      },
+    },
+    $done() {
+      doneCount += 1;
+    },
+    console: { log() {} },
+    setTimeout,
+    Date,
+    Math,
+    JSON,
+    String,
+    Number,
+    Object,
+    RegExp,
+    Error,
+    encodeURIComponent,
+    decodeURIComponent,
+    escape,
+    TextDecoder,
+    TextEncoder,
+    Uint8Array,
+    ArrayBuffer,
+  };
+  vm.runInNewContext(checkinSource, sandbox, {
+    filename: "cmcc-checkin.loon.js",
+  });
+  assert(requests.length === 4, "success flow should make four requests");
+  assert(
+    store.cmcc_checkin_date === today,
+    "successful domark should persist today's signed date"
+  );
+  assert(
+    notifications.length === 1 &&
+      notifications[0].subtitle === "签到成功",
+    "successful domark should send one success notification"
+  );
+  assert(doneCount === 1, "successful flow should finish once");
+}
+
+function runCheckinFailureThrottleTest() {
+  const checkinSource = fs.readFileSync(
+    path.join(__dirname, "cmcc-checkin.loon.js"),
+    "utf8"
+  );
+  const store = {
+    cmcc_session_token: "token-only",
+    cmcc_checkin_fail_notify: String(Date.now() - 60 * 1000),
+  };
+  const notifications = [];
+  let doneCount = 0;
+  const sandbox = {
+    $argument: {},
+    $persistentStore: {
+      read(key) {
+        return Object.prototype.hasOwnProperty.call(store, key)
+          ? store[key]
+          : null;
+      },
+      write(value, key) {
+        store[key] = String(value);
+        return true;
+      },
+    },
+    $httpClient: {
+      get() {
+        throw new Error("missing credentials must not send requests");
+      },
+      post() {
+        throw new Error("missing credentials must not send requests");
+      },
+    },
+    $notification: {
+      post(title, subtitle, body) {
+        notifications.push({ title, subtitle, body });
+      },
+    },
+    $done() {
+      doneCount += 1;
+    },
+    console: { log() {} },
+    setTimeout,
+    Date,
+    Math,
+    JSON,
+    String,
+    Number,
+    Object,
+    RegExp,
+    Error,
+    encodeURIComponent,
+    decodeURIComponent,
+    escape,
+    TextDecoder,
+    TextEncoder,
+    Uint8Array,
+    ArrayBuffer,
+  };
+  vm.runInNewContext(checkinSource, sandbox, {
+    filename: "cmcc-checkin.loon.js",
+  });
+  assert(
+    notifications.length === 0,
+    "failure notification should be throttled within two hours"
+  );
+  assert(doneCount === 1, "throttled failure should still finish once");
+}
+
 runLoginTest();
 runWedrechargeNoOverwriteTest();
 runCookieYxTest();
@@ -607,5 +889,8 @@ runStorageContractTest();
 runCheckinActivityUrlTest();
 runCheckinStatusTest();
 runKeepaliveCookieTest();
+runCheckinSkipSignedDateTest();
+runCheckinSuccessMarksDateTest();
+runCheckinFailureThrottleTest();
 
-console.log("capture mock tests passed: 16 scenarios + storage contract");
+console.log("capture mock tests passed: 19 scenarios + storage contract");
