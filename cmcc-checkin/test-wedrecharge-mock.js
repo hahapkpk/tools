@@ -21,6 +21,11 @@ function run(options) {
       cmcc_user_check_id: "check-id",
       cmcc_province_code: "270",
       cmcc_city_code: "0712",
+      cmcc_refresh_url:
+        "https://client.app.coc.10086.cn/biz-orange/DN/refreshSession",
+      cmcc_refresh_body: '{"refresh":"template"}',
+      cmcc_refresh_xs: "xs-value",
+      cmcc_refresh_cookie: "JSESSIONID=old; ticketID=old-ticket",
     },
     options.store || {}
   );
@@ -30,6 +35,18 @@ function run(options) {
 
   function reply(url, method, body) {
     requests.push({ url, method, body });
+    if (url.indexOf("/refreshSession") >= 0) {
+      return [
+        null,
+        {
+          status: 200,
+          headers: {
+            "set-cookie": "JSESSIONID=new; Path=/; HttpOnly",
+          },
+        },
+        "ok",
+      ];
+    }
     if (url.indexOf("/qwhdsso/login") >= 0) {
       return [
         null,
@@ -38,6 +55,22 @@ function run(options) {
       ];
     }
     if (url.indexOf("/qwhdsso/appTokenLogin") >= 0) {
+      let payload = {};
+      try {
+        payload = JSON.parse(body || "{}");
+      } catch (error) {
+        payload = {};
+      }
+      if (!payload.token) {
+        return [
+          null,
+          { status: 200, headers: {} },
+          JSON.stringify({
+            code: "FAILED",
+            msg: "APP登录状态已过期",
+          }),
+        ];
+      }
       return [
         null,
         { status: 200, headers: {} },
@@ -147,8 +180,12 @@ function runSuccessTest() {
   const result = run();
   assert(result.doneCount === 1, "script should finish once");
   assert(
-    result.requests[0].url.indexOf("/qwhdsso/login") >= 0,
-    "first request should be the SSO login page"
+    result.requests[0].url.indexOf("/refreshSession") >= 0,
+    "first request should refresh the App session"
+  );
+  assert(
+    result.requests[1].url.indexOf("/qwhdsso/login") >= 0,
+    "second request should be the SSO login page"
   );
   assert(
     result.requests.some(
@@ -167,6 +204,18 @@ function runSuccessTest() {
   assert(
     result.store.cmcc_jwt_token === "jwt-new",
     "rotated jwt should be saved"
+  );
+  assert(
+    result.store.cmcc_session_token.indexOf("JSESSIONID=new") >= 0,
+    "refreshSession cookie should be persisted"
+  );
+  const tokenLogin = result.requests
+    .filter((item) => item.url.indexOf("/appTokenLogin") >= 0)
+    .map((item) => JSON.parse(item.body))
+    .find((payload) => payload.token);
+  assert(
+    tokenLogin && tokenLogin.token.indexOf("JSESSIONID=new") >= 0,
+    "appTokenLogin should use the refreshed cookie token"
   );
   assert(
     result.notifications.length === 1 &&
@@ -193,7 +242,9 @@ function runArgumentTest() {
       taskId: "test-task",
     },
   });
-  const login = result.requests[0].url;
+  const login = result.requests.find(
+    (item) => item.url.indexOf("/qwhdsso/login") >= 0
+  ).url;
   assert(
     login.indexOf("99990001") >= 0 &&
       login.indexOf("P00000999") >= 0,

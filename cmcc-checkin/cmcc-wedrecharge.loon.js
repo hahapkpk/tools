@@ -34,6 +34,12 @@ var KEY_CITY = "cmcc_city_code";
 var KEY_NODE = "cmcc_node";
 var KEY_ARG_JWT = "cmcc_arg_jwt";
 var KEY_ARG_TOKEN = "cmcc_arg_token";
+var KEY_REFRESH_COOKIE = "cmcc_refresh_cookie";
+var KEY_REFRESH_URL = "cmcc_refresh_url";
+var KEY_REFRESH_BODY = "cmcc_refresh_body";
+var KEY_REFRESH_XS = "cmcc_refresh_xs";
+var KEY_REFRESH_XQEN = "cmcc_refresh_xqen";
+var KEY_REFRESH_UA = "cmcc_refresh_ua";
 
 var finished = false;
 
@@ -321,8 +327,141 @@ function ssoLoginUrl(settings) {
   );
 }
 
+function mergeCookie(existing, setCookie) {
+  if (!setCookie) return "";
+  var map = {};
+  var order = [];
+  function add(part) {
+    var index = part.indexOf("=");
+    if (index <= 0) return;
+    var key = part.slice(0, index).replace(/^\s+|\s+$/g, "");
+    var value = part
+      .slice(index + 1)
+      .replace(/^\s+|\s+$/g, "");
+    if (!key) return;
+    if (
+      /^(path|domain|expires|max-age|secure|httponly|samesite)$/i.test(
+        key
+      )
+    ) {
+      return;
+    }
+    if (!Object.prototype.hasOwnProperty.call(map, key)) {
+      order.push(key);
+    }
+    map[key] = value;
+  }
+  var oldParts = String(existing || "").split(";");
+  for (var i = 0; i < oldParts.length; i++) add(oldParts[i]);
+  var newParts = String(setCookie).split(",");
+  for (var j = 0; j < newParts.length; j++) {
+    add(newParts[j].split(";")[0]);
+  }
+  var pairs = [];
+  for (var k = 0; k < order.length; k++) {
+    pairs.push(order[k] + "=" + map[order[k]]);
+  }
+  return pairs.join("; ");
+}
+
+function currentCookie() {
+  return readStore(KEY_REFRESH_COOKIE) || readStore(KEY_TOKEN);
+}
+
+function refreshSession(settings, callback) {
+  var url = readStore(KEY_REFRESH_URL);
+  var body = readStore(KEY_REFRESH_BODY);
+  var xs = readStore(KEY_REFRESH_XS);
+  var cookie = currentCookie();
+  if (!url || !body || !xs || !cookie) {
+    log("refreshSession skipped: no captured template");
+    if (callback) callback(false, "no-capture");
+    return;
+  }
+  var headers = {
+    Accept: "*/*",
+    "Accept-Encoding": "deflate",
+    "Accept-Language": "zh-Hans-CN;q=1, en-CN;q=0.9",
+    "Content-Type": "application/Json",
+    Cookie: cookie,
+    "User-Agent":
+      readStore(KEY_REFRESH_UA) ||
+      "ChinaMobile/12.5.9 (iPhone; iOS 27.2.1; Scale/3.00)",
+    "x-qen": readStore(KEY_REFRESH_XQEN) || "14",
+    xs: xs,
+    "x-sign": "00000000000000000000000000000000",
+    "x-nonce": String(
+      Math.floor(10000000 + Math.random() * 90000000)
+    ),
+    "x-token": "AAAA",
+    "x-time": String(Date.now()),
+  };
+  request(
+    "post",
+    {
+      url: url,
+      headers: headers,
+      body: body,
+      node: settings.node,
+      "auto-cookie": false,
+    },
+    function (error, response, data) {
+      if (error) {
+        log("refreshSession error: " + error);
+        if (callback) callback(false, String(error));
+        return;
+      }
+      var status = response ? Number(response.status) : 0;
+      var size = data
+        ? Number(data.length || String(data).length)
+        : 0;
+      var ok = status === 200 && size > 0 && size < 150;
+      if (status === 200) {
+        var setCookie = headerValue(
+          response && response.headers,
+          "set-cookie"
+        );
+        if (setCookie) {
+          var merged = mergeCookie(
+            readStore(KEY_REFRESH_COOKIE) || readStore(KEY_TOKEN),
+            setCookie
+          );
+          if (
+            merged &&
+            merged !== readStore(KEY_REFRESH_COOKIE)
+          ) {
+            writeStore(KEY_REFRESH_COOKIE, merged);
+            writeStore(KEY_TOKEN, merged);
+            settings.token = merged;
+            log("refreshSession cookie updated");
+          }
+        }
+      }
+      log(
+        "refreshSession HTTP " +
+          status +
+          " size " +
+          size +
+          " -> " +
+          (ok ? "ok" : "check")
+      );
+      if (callback) callback(ok, status + "/" + size);
+    }
+  );
+}
+
+function step0(settings, callback) {
+  log("0/5 refreshSession");
+  refreshSession(settings, function (ok, detail) {
+    if (!ok) {
+      log("refreshSession not confirmed: " + detail);
+    }
+    callback();
+  });
+}
+
 function step1(settings, callback) {
-  log("1/4 open sso login page");
+  log("1/5 open sso login page");
   request(
     "get",
     {
@@ -447,7 +586,7 @@ function step2(settings, loginUrl) {
       );
     }
     var attempt = attempts[index++];
-    log("2/4 appTokenLogin (" + attempt.label + ")");
+    log("2/5 appTokenLogin (" + attempt.label + ")");
     loginOnce(
       settings,
       loginUrl,
@@ -479,7 +618,7 @@ function step2(settings, loginUrl) {
 }
 
 function step3(settings, pageUrl) {
-  log("3/4 open activity page");
+  log("3/5 open activity page");
   request(
     "get",
     {
@@ -507,7 +646,7 @@ function step3(settings, pageUrl) {
 }
 
 function step4(settings, pageUrl) {
-  log("4/4 signFinishTask " + settings.taskId);
+  log("4/5 signFinishTask " + settings.taskId);
   request(
     "post",
     {
@@ -535,6 +674,7 @@ function step4(settings, pageUrl) {
 }
 
 function step5(settings, pageUrl) {
+  log("5/5 querySignActInfo");
   request(
     "post",
     {
@@ -608,8 +748,10 @@ function main() {
       settingsStatus(settings)
     );
   }
-  step1(settings, function (loginUrl) {
-    step2(settings, loginUrl);
+  step0(settings, function () {
+    step1(settings, function (loginUrl) {
+      step2(settings, loginUrl);
+    });
   });
 }
 
