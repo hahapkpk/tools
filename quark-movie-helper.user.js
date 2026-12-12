@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         夸克链接预检与保存重命名（手机适配）
 // @namespace    local.codex
-// @version      1.0.0
+// @version      1.0.2
 // @description  电影页预检夸克链接，传递片名，在夸克分享页保存后重命名；含回收站面板。
 // @author       hahapkpk
 // @license      MIT
@@ -19,12 +19,40 @@
 // @grant        GM_setValue
 // @grant        GM_deleteValue
 // @grant        GM_registerMenuCommand
+// @grant        GM.xmlHttpRequest
 // @grant        unsafeWindow
 // @connect      drive-h.quark.cn
 // @connect      raw.githubusercontent.com
 // @downloadURL  https://raw.githubusercontent.com/hahapkpk/tools/main/quark-movie-helper.user.js
 // @updateURL    https://raw.githubusercontent.com/hahapkpk/tools/main/quark-movie-helper.user.js
 // ==/UserScript==
+
+(function () {
+'use strict';
+// 部分手机管理器只提供异步 API。同步配置不可用时保留本页状态，跨页片名仍通过 URL 传递。
+const sessionValues = new Map();
+function readValue(key, fallback) {
+  if (sessionValues.has(key)) return sessionValues.get(key);
+  try {
+    if (typeof GM_getValue === 'function') {
+      const value = GM_getValue(key, fallback);
+      if (!value?.then) return value ?? fallback;
+      value.catch(() => {});
+    }
+  } catch (_) {}
+  return fallback;
+}
+function writeValue(key, value) {
+  sessionValues.set(key, value);
+  try {
+    if (typeof GM_setValue === 'function') GM_setValue(key, value)?.catch?.(() => {});
+  } catch (_) {}
+}
+function removeValue(key) {
+  sessionValues.delete(key);
+  if (typeof GM_deleteValue === 'function') return GM_deleteValue(key);
+  writeValue(key, null);
+}
 
 (function () {
   'use strict';
@@ -40,7 +68,7 @@
       const match = url.hostname === 'pan.quark.cn' && url.pathname.match(/^\/s\/([A-Za-z0-9_-]+)/);
       const name = title();
       if (!match || !name) return;
-      GM_setValue('movie-title:' + match[1], {title: name, time: Date.now()});
+      writeValue('movie-title:' + match[1], {title: name, time: Date.now()});
       const hash = url.hash || '#/list/share';
       url.hash = /[?&]_title=/.test(hash) ? hash.replace(/([?&])_title=[^&]*/, '$1_title=' + encodeURIComponent(name)) : hash + (hash.includes('?') ? '&' : '?') + '_title=' + encodeURIComponent(name);
       anchor.href = url.href;
@@ -259,7 +287,7 @@ if (location.hostname === 'pan.quark.cn') {
 
     // Wait for sidebar to render
     const ob = new MutationObserver(() => { if (document.querySelector('.ant-menu')) injectRecycleBtn(); });
-    ob.observe(document.body || document.documentElement, { childList: true, subtree: true });
+    ob.observe(document.body || document.documentElement || document, { childList: true, subtree: true });
     setTimeout(injectRecycleBtn, 2000);
 
     return;
@@ -267,7 +295,18 @@ if (location.hostname === 'pan.quark.cn') {
 
   // ── 分享页：Hook 保存接口（document-start，必须在站点代码之前） ───────────────
 
-  hookSaveAPI();
+  const pending = new Map();
+  const seen = new Set();
+  const initialTitle = getSourceTitle();
+  let lastName = cleanMovieName(initialTitle);
+  let lastStatus = '等待网页转存';
+  let lastColor = '#64748b';
+  try { hookSaveAPI(); } catch (err) {
+    setStatus('无法监听网页保存，请检查脚本权限', '#b91c1c');
+    console.warn('[quark-save-rename]', err);
+  }
+
+
 
   // ── UI ──────────────────────────────────────────────────────────────────────
 
@@ -276,7 +315,7 @@ if (location.hostname === 'pan.quark.cn') {
     const m = location.hash.match(/[?&]_title=([^&]+)/);
     if (m) { try { return decodeURIComponent(m[1]); } catch (_) {} }
     const id = location.pathname.match(/\/s\/([A-Za-z0-9_-]+)/)?.[1];
-    const saved = id && GM_getValue('movie-title:' + id, null);
+    const saved = id && readValue('movie-title:' + id, null);
     return saved && Date.now() - saved.time < 86400000 ? saved.title : ''; 
   }
 
@@ -293,13 +332,17 @@ if (location.hostname === 'pan.quark.cn') {
     input.id = `${SCRIPT_ID}-input`;
     input.type = 'text';
     input.placeholder = '保存后重命名（可选）';
-    input.value = value;
+    input.value = lastName;
+    input.addEventListener('input', () => { lastName = input.value; });
     input.style.cssText = 'width:min(280px,70vw);padding:4px 8px;border:1px solid #cbd5e1;border-radius:5px;font:inherit;outline:none;height:32px;box-sizing:border-box';
 
     const status = document.createElement('span');
     status.id = `${SCRIPT_ID}-status`;
     status.style.cssText = 'color:#64748b;font-size:12px;white-space:nowrap';
 
+    status.textContent = lastStatus;
+    status.style.color = lastColor;
+    status.style.whiteSpace = 'normal';
     bar.appendChild(input);
     bar.appendChild(status);
     return bar;
@@ -338,11 +381,40 @@ if (location.hostname === 'pan.quark.cn') {
   }
 
   function setStatus(text, color = '#64748b') {
+    lastStatus = text;
+    lastColor = color;
     const el = document.getElementById(`${SCRIPT_ID}-status`);
     if (el) { el.textContent = text; el.style.color = color; }
   }
 
   // ── API hook ─────────────────────────────────────────────────────────────────
+
+  function endpoint(raw) {
+    try {
+      const url = new URL(raw, location.href);
+      if (!/^https:\/\/(drive-(m|h|pc)|pan)\.quark\.cn$/.test(url.origin)) return;
+      if (url.pathname === '/1/clouddrive/share/sharepage/save' ||
+          url.pathname === '/1/clouddrive/task') return url;
+    } catch (_) {}
+  }
+
+  function observeResult(url, body) {
+    const data = body?.data;
+    if (url.pathname.endsWith('/task')) {
+      const id = url.searchParams.get('task_id');
+      pending.get(id)?.(body);
+      return;
+    }
+    if (!data?.task_id) {
+      setStatus(body?.message || '未取得转存任务编号', '#b91c1c');
+      return;
+    }
+    const id = String(data.task_id);
+    if (seen.has(id)) return;
+    seen.add(id);
+    const api = url.hostname === 'pan.quark.cn' ? API : url.origin + '/1/clouddrive';
+    onSaveTaskCreated(id, api).catch(err => setStatus('改名失败：' + err.message, '#b91c1c'));
+  }
 
   function hookSaveAPI() {
     const origOpen = pageWindow.XMLHttpRequest.prototype.open;
@@ -353,13 +425,16 @@ if (location.hostname === 'pan.quark.cn') {
       return origOpen.call(this, method, url, ...rest);
     };
     pageWindow.XMLHttpRequest.prototype.send = function (body) {
-      if (/sharepage\/save/.test(String(this._qsrUrl || ''))) {
+      const url = endpoint(this._qsrUrl);
+      if (url) {
         this.addEventListener('load', function () {
           try {
-            const d = JSON.parse(this.responseText);
-            if (d?.data?.task_id) onSaveTaskCreated(d.data.task_id);
-          } catch (_) {}
-        });
+            const d = this.responseType === 'json' ? this.response : JSON.parse(this.responseText);
+            observeResult(url, d);
+          } catch (_) {
+            if (url.pathname.endsWith('/save')) setStatus('无法读取保存响应', '#b91c1c');
+          }
+        }, { once: true });
       }
       return origSend.call(this, body);
     };
@@ -370,12 +445,13 @@ if (location.hostname === 'pan.quark.cn') {
     const wrap = (fn) => {
       if (typeof fn !== 'function' || fn.__qsrWrapped) return fn;
       const wrapped = function (input, init) {
-        const url = typeof input === 'string' ? input : (input && input.url) || '';
+        const url = typeof input === 'string' ? input : input?.url || String(input || '');
         const p = fn.call(this, input, init);
-        if (/sharepage\/save/.test(url)) {
-          p.then(r => r.clone().json()
-            .then(d => { if (d?.data?.task_id) onSaveTaskCreated(d.data.task_id); })
-            .catch(() => {})).catch(() => {});
+        const target = endpoint(url);
+        if (target) {
+          p.then(r => r.clone().json()).then(d => observeResult(target, d)).catch(() => {
+            if (target.pathname.endsWith('/save')) setStatus('未取得保存结果', '#b91c1c');
+          });
         }
         return p;
       };
@@ -397,9 +473,9 @@ if (location.hostname === 'pan.quark.cn') {
 
   // ── After save: poll task → get fid → rename ─────────────────────────────────
 
-  async function onSaveTaskCreated(taskId) {
+  async function onSaveTaskCreated(taskId, api) {
     const input = document.getElementById(`${SCRIPT_ID}-input`);
-    const rawName = input?.value?.trim();
+    const rawName = (input?.value ?? lastName).trim();
     if (!rawName) { setStatus('未填写新名称，跳过重命名', '#64748b'); return; }
 
     const newName = cleanMovieName(rawName);
@@ -410,8 +486,8 @@ if (location.hostname === 'pan.quark.cn') {
     if (input && newName !== rawName) input.value = newName;
 
     setStatus('保存中…', '#0f766e');
-    const fids = await pollTask(taskId);
-    if (!fids.length) { setStatus('获取 fid 失败', '#b91c1c'); return; }
+    const fids = await pollTask(taskId, api);
+
 
     setStatus(`重命名中… (${fids.length})`, '#7c3aed');
 
@@ -420,7 +496,7 @@ if (location.hostname === 'pan.quark.cn') {
     let networkFail = false;
 
     for (const fid of fids) {
-      const r = await renameOne(fid, newName);
+      const r = await renameOne(fid, newName, api);
       if (r.ok) ok++;
       else { lastError = r.message || lastError; networkFail = networkFail || r.network; }
     }
@@ -438,38 +514,77 @@ if (location.hostname === 'pan.quark.cn') {
     }
   }
 
-  async function pollTask(taskId, retries = 25) {
-    for (let i = 0; i < retries; i++) {
-      await sleep(800);
-      try {
-        const res = await fetch(`${API}/task?${PARAMS}&task_id=${encodeURIComponent(taskId)}&retry_index=${i}`, { credentials: 'include' });
-        const data = await res.json();
-        const status = data?.data?.status;
-        // status 2 = done；一次保存多个条目时逐个处理，不再只取第一个
-        if (status === 2) {
-          const list = data?.data?.save_as?.save_as_top_fids;
-          return Array.isArray(list) ? list.filter(Boolean) : [];
+  async function pollTask(id, api) {
+    // 优先复用网页自己的任务响应，只处理本页捕获的转存编号。
+    let ids, failure, wake, missing = false, reason = '';
+    const completed = new Promise(resolve => { wake = resolve; });
+    function accept(body) {
+      if (ids || failure) return;
+      const data = body?.data;
+      if (data?.task_id != null && String(data.task_id) !== id) return;
+      if (Number(body?.code) === 31001 || Number(body?.status) === 401) {
+        reason = '查询任务时未登录，请在当前浏览器登录夸克网盘';
+        return;
+      }
+      if (Number(body?.code)) { reason = body.message || '任务查询错误 ' + body.code; return; }
+      if (Number(data?.status) === 3) {
+        failure = data.message || '夸克返回转存任务失败';
+        wake();
+      } else if (Number(data?.status) === 2) {
+        const list = data.save_as?.save_as_top_fids;
+        if (Array.isArray(list) && list.length && list.every(fid => typeof fid === 'string' && fid.trim() && fid !== '0')) {
+          ids = [...new Set(list)];
+          wake();
+        } else if (!missing) {
+          missing = true;
+          setStatus('转存完成，等待文件 ID…', '#b45309');
         }
-        if (typeof status === 'number' && status > 2) return [];
-      } catch (_) {}
+      }
     }
-    return [];
+    pending.set(id, accept);
+    const deadline = Date.now() + 30000;
+    try {
+      await Promise.race([completed, sleep(1600)]);
+      for (let i = 0; !ids && !failure && Date.now() < deadline; i++) {
+        const base = i % 2 ? API : api;
+        const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+        let timer;
+        try {
+          const query = fetch(base + '/task?' + PARAMS + '&task_id=' + encodeURIComponent(id) + '&retry_index=' + i,
+            { credentials: 'include', signal: ctrl?.signal, cache: 'no-store' }).then(async r => {
+              if (r.status === 401) return {status:401};
+              if (!r.ok) throw new Error('HTTP ' + r.status);
+              return r.json();
+            });
+          const timeout = new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('请求超时')), Math.min(4500, deadline - Date.now()));
+          });
+          const body = await Promise.race([completed, query, timeout]);
+          if (body) accept(body);
+        } catch (err) { if (!reason) reason = '查询转存任务失败：' + err.message; }
+        finally { clearTimeout(timer); ctrl?.abort(); }
+        await Promise.race([completed, sleep(900)]);
+      }
+      if (ids) return ids;
+      throw new Error(failure || (missing ? '转存完成，但夸克未返回新文件 ID' : reason || '等待转存完成超时'));
+    } finally { pending.delete(id); }
   }
 
-  async function renameOne(fid, name, attempts = 3) {
+  async function renameOne(fid, name, api, attempts = 3) {
     let lastError = '';
     for (let i = 0; i < attempts; i++) {
       // 任务刚完成时文件可能还没落盘，第一次多等一会儿
       await sleep(i === 0 ? 1500 : 1200);
       try {
-        const res = await fetch(`${API}/file/rename?${PARAMS}`, {
+        const res = await fetch(`${i === 0 ? api : API}/file/rename?${PARAMS}`, {
           method: 'POST',
           credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ fid, file_name: name })
         });
         const d = await res.json();
-        if (d.code === 0) return { ok: true };
+        if (i === 0 && api !== API && [401,403,404].includes(res.status)) continue;
+        if (Number(d.code) === 0 && d.code != null) return { ok: true };
         // 业务错误（重名、非法字符等）重试没有意义
         return { ok: false, message: d.message || `code ${d.code}`, network: false };
       } catch (err) {
@@ -520,6 +635,14 @@ if (location.hostname === 'pan.quark.cn') {
       setTimeout(tick, 500);
     };
     tick();
+    let timer;
+    new MutationObserver(() => {
+      if (timer || document.getElementById(SCRIPT_ID)) return;
+      timer = setTimeout(() => {
+        timer = null;
+        if (!injectUI()) injectFloatingBar();
+      }, 500);
+    }).observe(document, { childList: true, subtree: true });
   }
 
   init();
@@ -543,9 +666,9 @@ if (location.hostname === 'pan.quark.cn') {
   const CACHE_TTL = 6 * 60 * 60 * 1000;
   const WHITELIST_CACHE_KEY = `${SCRIPT_ID}:remote-whitelist-cache`;
   const WHITELIST_CACHE_TTL = 30 * 60 * 1000;
-  let CONCURRENCY = Number(GM_getValue('concurrency', 6));
+  let CONCURRENCY = Number(readValue('concurrency', 6));
   if (!Number.isFinite(CONCURRENCY) || CONCURRENCY < 1) CONCURRENCY = 6;
-  let CHECK_INTERVAL = Number(GM_getValue('interval', 200));
+  let CHECK_INTERVAL = Number(readValue('interval', 200));
   if (!Number.isFinite(CHECK_INTERVAL) || CHECK_INTERVAL < 0) CHECK_INTERVAL = 200;
   let AUTO_START_WHITELIST = LOCAL_FALLBACK_WHITELIST.slice();
   let whitelistSource = 'local';
@@ -588,7 +711,7 @@ if (location.hostname === 'pan.quark.cn') {
 
   function saveWhitelistCache(list) {
     try {
-      GM_setValue(WHITELIST_CACHE_KEY, {
+      writeValue(WHITELIST_CACHE_KEY, {
         time: Date.now(),
         list: normalizeWhitelist(list)
       });
@@ -599,7 +722,7 @@ if (location.hostname === 'pan.quark.cn') {
 
   function readWhitelistCache() {
     try {
-      const cached = GM_getValue(WHITELIST_CACHE_KEY, null);
+      const cached = readValue(WHITELIST_CACHE_KEY, null);
       if (!cached || typeof cached !== 'object') return null;
       const list = normalizeWhitelist(cached.list);
       const time = Number(cached.time || 0);
@@ -611,7 +734,7 @@ if (location.hostname === 'pan.quark.cn') {
   }
 
   function applyWhitelist(list, source) {
-    AUTO_START_WHITELIST = normalizeWhitelist(list);
+    AUTO_START_WHITELIST = [...new Set([...LOCAL_FALLBACK_WHITELIST, ...normalizeWhitelist(list)])];
     whitelistSource = source;
   }
 
@@ -853,7 +976,7 @@ if (location.hostname === 'pan.quark.cn') {
 
   async function readCache(item) {
     try {
-      const cached = await GM_getValue(cacheKey(item.id, item.passcode), null);
+      const cached = await readValue(cacheKey(item.id, item.passcode), null);
       if (!cached || Date.now() - cached.time > CACHE_TTL) return null;
       return cached.result;
     } catch (_) {
@@ -867,7 +990,7 @@ if (location.hostname === 'pan.quark.cn') {
     // 只缓存终态结果；unknown/error 多为限流等瞬时异常，缓存会把它们钉死到 TTL 过期。
     if (!result || !CACHEABLE_STATUS.has(result.status)) return;
     try {
-      await GM_setValue(cacheKey(item.id, item.passcode), { time: Date.now(), result });
+      await writeValue(cacheKey(item.id, item.passcode), { time: Date.now(), result });
     } catch (_) {
       // Ignore storage errors.
     }
@@ -875,7 +998,10 @@ if (location.hostname === 'pan.quark.cn') {
 
   function gmRequest(options) {
     return new Promise((resolve, reject) => {
-      GM_xmlhttpRequest({
+      const request = typeof GM_xmlhttpRequest === 'function' ? GM_xmlhttpRequest :
+        typeof GM !== 'undefined' && typeof GM.xmlHttpRequest === 'function' ? GM.xmlHttpRequest.bind(GM) : null;
+      if (!request) return reject(new Error('脚本管理器未提供跨域请求接口，请检查脚本权限'));
+      const config = {
         method: options.method || 'GET',
         url: options.url,
         data: options.data,
@@ -885,17 +1011,20 @@ if (location.hostname === 'pan.quark.cn') {
           'Accept': 'application/json, text/plain, */*'
         }, options.headers || {}),
         onload: (response) => {
-          const body = response.response || safeJson(response.responseText) || response.responseText;
+          const raw = response.response ?? response.responseText;
+          const body = typeof raw === 'string' ? safeJson(raw) || raw : raw;
           resolve({
             status: response.status,
             body,
-            text: response.responseText || '',
+            text: typeof raw === 'string' ? raw : response.responseText || '',
             finalUrl: response.finalUrl || options.url
           });
         },
         ontimeout: () => reject(new Error('请求超时')),
         onerror: () => reject(new Error('网络请求失败'))
-      });
+      };
+      const result = request(config);
+      if (typeof result?.then === 'function') result.then(config.onload, reject);
     });
   }
 
@@ -1267,8 +1396,8 @@ if (location.hostname === 'pan.quark.cn') {
     root.querySelector('[data-action="save-settings"]')?.addEventListener('click', () => {
       const c = Number(root.querySelector('[data-setting="concurrency"]')?.value);
       const i = Number(root.querySelector('[data-setting="interval"]')?.value);
-      if (c >= 1 && c <= 20) { CONCURRENCY = c; GM_setValue('concurrency', c); }
-      if (i >= 0 && i <= 2000) { CHECK_INTERVAL = i; GM_setValue('interval', i); }
+      if (c >= 1 && c <= 20) { CONCURRENCY = c; writeValue('concurrency', c); }
+      if (i >= 0 && i <= 2000) { CHECK_INTERVAL = i; writeValue('interval', i); }
       settingsVisible = false;
       renderPanel();
     });
@@ -1344,7 +1473,7 @@ if (location.hostname === 'pan.quark.cn') {
 
   async function clearCache() {
     const items = collectLinks();
-    await Promise.all(items.map((item) => GM_deleteValue(cacheKey(item.id, item.passcode))));
+    await Promise.all(items.map((item) => removeValue(cacheKey(item.id, item.passcode))));
     items.forEach((item) => updateItem(item, 'idle', ''));
     renderPanel();
   }
@@ -1458,8 +1587,12 @@ if (location.hostname === 'pan.quark.cn') {
   async function init() {
     if (document.documentElement.getAttribute('data-' + SCRIPT_ID)) return;
 
-    GM_registerMenuCommand('夸克链接预检：重新检测', () => runChecks(true));
-    GM_registerMenuCommand('夸克链接预检：清除本页缓存', clearCache);
+    try {
+      if (typeof GM_registerMenuCommand === 'function') {
+        GM_registerMenuCommand('夸克链接预检：重新检测', () => runChecks(true));
+        GM_registerMenuCommand('夸克链接预检：清除本页缓存', clearCache);
+      }
+    } catch (_) {}
 
     const cacheFresh = restoreWhitelistFromCache();
 
@@ -1485,3 +1618,5 @@ if (location.hostname === 'pan.quark.cn') {
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startPrecheck, {once:true}); else startPrecheck();
 }
+
+})();
