@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         夸克链接预检与保存重命名（手机适配）
 // @namespace    local.codex
-// @version      1.0.5
+// @version      1.0.6
 // @description  电影页预检夸克链接，传递片名，在夸克分享页保存后重命名；含回收站面板。
 // @author       hahapkpk
 // @license      MIT
@@ -98,23 +98,97 @@ if (location.hostname === 'pan.quark.cn') {
   const PARAMS = 'pr=ucpro&fr=pc&uc_param_str=';
   const API = 'https://drive-pc.quark.cn/1/clouddrive';
 
-  // ── 网盘列表页：接收重命名指令 + 回收站入口 ──────────────────────────────────
+  // 只在两个已打开的标签间交接，关闭分享页或超过 15 分钟即失效。
+  const waiting = new Map();
+  const uniqueId = () => Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+  const offer = job => CHANNEL.postMessage({type:'rename-offer', ...job});
+  function queueRename(fids, name) {
+    if (typeof BroadcastChannel !== 'function') {
+      setStatus('已转存，浏览器不支持跨标签通信，请在网盘手动改名', '#b45309');
+      return;
+    }
+    const id = uniqueId();
+    const job = {id, fids, name, expires: Date.now() + 900000};
+    waiting.set(id, job);
+    setTimeout(() => {
+      if (waiting.delete(id)) setStatus('转存成功，改名等待已过期，请在网盘手动改名', '#b45309');
+    }, 900000);
+    offer(job);
+    setStatus('已转存，手机页不允许改名。保留此页，15 分钟内另开电脑模式网盘列表确认改名', '#b45309');
+  }
+
   if (location.pathname.startsWith('/list')) {
-    CHANNEL.onmessage = async (e) => {
-      const data = e.data || {};
-      const fids = Array.isArray(data.fids) ? data.fids : (data.fid ? [data.fid] : []);
-      if (!fids.length || !data.name) return;
-      for (const fid of fids) {
+    const cards = new Map();
+    function receive(job) {
+      if (!job || job.type !== 'rename-offer' || typeof job.id !== 'string' ||
+          !Array.isArray(job.fids) || !job.fids.length || !job.name || !(job.expires > Date.now()) ||
+          cards.has(job.id)) return;
+      const card = document.createElement('div');
+      cards.set(job.id, {card,job});
+      const text = document.createElement('div');
+      const apply = document.createElement('button');
+      const cancel = document.createElement('button');
+      card.style.cssText = 'background:white;color:#172554;padding:14px;border:1px solid #cbd5e1;border-radius:10px;box-shadow:0 4px 18px #0002;font:14px/1.6 sans-serif;overflow-wrap:anywhere';
+      text.textContent = '刚转存的 ' + job.fids.length + ' 项将改名为「' + job.name + '」。请确认这是转存时的账号。';
+      apply.textContent = '确认改名';
+      cancel.textContent = '取消';
+      for (const btn of [apply,cancel]) {
+        btn.type = 'button';
+        btn.style.cssText = 'padding:8px 14px;margin:8px 6px 0 0;background:#1d4ed8;color:white;border:none;border-radius:6px;cursor:pointer';
+      }
+      cancel.style.background = '#64748b';
+      card.append(text,apply,cancel);
+      let box = document.getElementById('quark-rename-offers');
+      if (!box) {
+        box = document.createElement('div');
+        box.id = 'quark-rename-offers';
+        box.style.cssText = 'position:fixed;top:12px;right:12px;width:min(370px,90vw);max-height:80vh;overflow:auto;z-index:2147483647';
+        document.body.appendChild(box);
+      }
+      box.appendChild(card);
+      apply.onclick = () => {
+        apply.disabled = cancel.disabled = true;
+        text.textContent = '正在等待分享页确认…';
+        CHANNEL.postMessage({type:'claim',id:job.id,tab});
+        setTimeout(() => {
+          if (card.dataset.started) return;
+          text.textContent = '未收到分享页回复，请检查原标签页是否仍打开。';
+          apply.disabled = cancel.disabled = false;
+        }, 5000);
+      };
+      cancel.onclick = () => { card.remove(); CHANNEL.postMessage({type:'cancel',id:job.id}); };
+      setTimeout(() => { card.remove(); cards.delete(job.id); }, Math.min(900000,job.expires-Date.now()));
+    }
+    const tab = uniqueId();
+    CHANNEL.onmessage = async ({data}) => {
+      if (data?.type === 'rename-offer') { if (document.body) receive(data); return; }
+      const {card,job} = cards.get(data?.id) || {};
+      if (!card) return;
+      if (data.type === 'dismiss' || (data.type === 'grant' && data.tab !== tab)) { card.remove(); return; }
+      if (data.type !== 'grant' || card.dataset.started || !card.isConnected || !card.querySelector('button').disabled) return;
+      card.dataset.started = '1';
+      card.textContent = '正在改名…';
+      let ok = 0, error = '';
+      for (const fid of job.fids) {
         try {
-          const res = await fetch(`${API}/file/rename?${PARAMS}`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-            body: JSON.stringify({ fid, file_name: data.name })
+          const res = await pageWindow.fetch(`${API}/file/rename?${PARAMS}`, {
+            method:'POST', credentials:'include', redirect:'error', headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({fid,file_name:job.name})
           });
           const d = await res.json();
-          console.log('[quark-rename]', fid, d.code, d.message);
-        } catch (err) { console.error('[quark-rename] error:', err); }
+          if (res.ok && (d.code === 0 || d.code === '0')) ok++;
+          else error = d.message || 'HTTP ' + res.status;
+        } catch (_) { error = '请求未完成，请在网盘核对文件名'; }
       }
+      const message = ok === job.fids.length ? '✓ 已重命名「' + job.name + '」' : '电脑页改名成功 ' + ok + '/' + job.fids.length + '，' + error;
+      card.textContent = message;
+      CHANNEL.postMessage({type:'result',id:data.id,message,ok:ok===job.fids.length});
+      setTimeout(() => card.remove(), 12000);
     };
+    function ready() { CHANNEL.postMessage({type:'list-ready'}); }
+    if (document.body) ready(); else document.addEventListener('DOMContentLoaded',ready,{once:true});
+    window.addEventListener('pageshow',ready);
+    window.addEventListener('focus',ready);
 
     // Inject recycle bin button into sidebar
     function injectRecycleBtn() {
@@ -295,12 +369,32 @@ if (location.hostname === 'pan.quark.cn') {
 
   // ── 分享页：Hook 保存接口（document-start，必须在站点代码之前） ───────────────
 
+  CHANNEL.onmessage = ({data}) => {
+    if (data?.type === 'list-ready') {
+      for (const job of waiting.values()) if (!job.claimed && job.expires > Date.now()) offer(job);
+      return;
+    }
+    const job = waiting.get(data?.id);
+    if (!job || job.expires <= Date.now()) return;
+    if (data.type === 'claim' && !job.claimed) {
+      job.claimed = true;
+      CHANNEL.postMessage({id:job.id,type:'grant',tab:data.tab});
+      setStatus('已交给电脑模式网盘列表改名…');
+    } else if (data.type === 'cancel' && !job.claimed) {
+      waiting.delete(job.id);
+      CHANNEL.postMessage({type:'dismiss',id:job.id});
+      setStatus('已转存，已取消改名');
+    } else if (data.type === 'result' && job.claimed) {
+      waiting.delete(job.id);
+      setStatus(data.message,data.ok?'#047857':'#b91c1c');
+    }
+  };
   const pending = new Map();
   const seen = new Set();
   const initialTitle = getSourceTitle();
   let lastName = cleanMovieName(initialTitle);
   let routeLabel = '';
-  let lastStatus = 'v1.0.5 · 等待网页转存';
+  let lastStatus = 'v1.0.6 · 等待网页转存';
   let lastColor = '#64748b';
   try { hookSaveAPI(); } catch (err) {
     setStatus('无法监听网页保存，请检查脚本权限', '#b91c1c');
@@ -382,7 +476,7 @@ if (location.hostname === 'pan.quark.cn') {
   }
 
   function setStatus(text, color = '#64748b') {
-    text = 'v1.0.5 · ' + routeLabel + text;
+    text = 'v1.0.6 · ' + routeLabel + text;
     lastStatus = text;
     lastColor = color;
     const el = document.getElementById(`${SCRIPT_ID}-status`);
@@ -525,22 +619,20 @@ if (location.hostname === 'pan.quark.cn') {
 
     let ok = 0;
     let lastError = '';
-    let networkFail = false;
+    const deferred = [];
 
     for (const fid of fids) {
       const r = await renameOne(fid, newName, context);
       if (r.ok) ok++;
-      else { lastError = r.message || lastError; networkFail = networkFail || r.network; }
+      else if (r.forbidden) { deferred.push(...fids.slice(fids.indexOf(fid))); break; }
+      else { lastError = r.message || lastError; }
     }
 
+    if (deferred.length) { queueRename(deferred, newName); return; }
     if (ok === fids.length) {
       setStatus(fids.length > 1 ? `✓ 已重命名 ${ok} 项` : '✓ 已重命名', '#047857');
     } else if (ok > 0) {
       setStatus(`部分成功 ${ok}/${fids.length}`, '#b45309');
-    } else if (networkFail && !context.mobile && !context.sameSite) {
-      // 直连被拦（跨域/网络）时，交给已打开的网盘列表页兜底
-      CHANNEL.postMessage({ fids, name: newName });
-      setStatus(`重命名请求失败；若已打开网盘列表页则已尝试转交：${lastError}`, '#b45309');
     } else {
       setStatus(`失败：${lastError || '未知错误'}`, '#b91c1c');
     }
@@ -617,6 +709,7 @@ if (location.hostname === 'pan.quark.cn') {
           body: JSON.stringify({ fid, file_name: name })
         });
         const d = await res.json();
+        if (mobile && /h5\s+forbidden/i.test(d.message || '')) return {ok:false,forbidden:true};
         if (res.status === 401 || Number(d.code) === 31001 || /require login/i.test(d.message)) {
           if (sameSite) return {ok:false, message:'pan 同域改名被拒绝（HTTP ' + res.status + '，代码 ' + (d.code ?? '未知') + '）', network:false};
           if (!mobile) return {ok:false, message:'电脑端未登录，请在同一浏览器打开 pan.quark.cn/list 登录', network:false};
