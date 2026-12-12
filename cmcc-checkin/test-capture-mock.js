@@ -947,11 +947,50 @@ function runCheckinClaimOnlyTest() {
       },
     },
     $httpClient: {
-      get() {
-        throw new Error("claim-only must not open the login page");
+      get(options, callback) {
+        requests.push(options.url);
+        if (options.url.indexOf("/qwhdsso/login") >= 0) {
+          callback(
+            null,
+            { status: 200, headers: {} },
+            '<script>var loginPath = "/qwhdsso/appTokenLogin?sid=test";</script>'
+          );
+          return;
+        }
+        if (options.url.indexOf("/qwhdmark/") >= 0) {
+          callback(
+            null,
+            {
+              status: 200,
+              headers: {
+                "set-cookie":
+                  "QWHD_SESSION_TOKEN=session-from-page; Path=/; HttpOnly",
+              },
+            },
+            "<html>check-in page</html>"
+          );
+          return;
+        }
+        callback(null, { status: 500, headers: {} }, "unexpected get");
       },
       post(options, callback) {
         requests.push(options.url);
+        if (options.url.indexOf("appTokenLogin") >= 0) {
+          callback(
+            null,
+            { status: 200, headers: {} },
+            JSON.stringify({
+              code: "SUCCESS",
+              data: {
+                url:
+                  "https://wx.10086.cn/qwhdhub/qwhdmark/1021122301" +
+                  "?channelId=P00000132551&yx=yx-from-store",
+                jwt: "rotated-jwt",
+              },
+            })
+          );
+          return;
+        }
         if (options.url.indexOf("/markstatus") >= 0) {
           callback(
             null,
@@ -1023,10 +1062,13 @@ function runCheckinClaimOnlyTest() {
     filename: "cmcc-checkin.loon.js",
   });
   assert(
-    requests.length === 2 &&
-      requests[0].indexOf("/markstatus") >= 0 &&
-      requests[1].indexOf("/taskAward/312781") >= 0,
-    "claim-only should query status and claim the pending award"
+    requests.length === 5 &&
+      requests[0].indexOf("/qwhdsso/login") >= 0 &&
+      requests[1].indexOf("appTokenLogin") >= 0 &&
+      requests[2].indexOf("/qwhdmark/") >= 0 &&
+      requests[3].indexOf("/markstatus") >= 0 &&
+      requests[4].indexOf("/taskAward/312781") >= 0,
+    "claim-only should log in, query status and claim the pending award"
   );
   assert(
     requests.every((url) => url.indexOf("/domark") < 0),

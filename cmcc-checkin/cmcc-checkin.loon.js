@@ -96,6 +96,26 @@ function markClaimed(date) {
   writeStore(KEY_CLAIM_DATE, date);
 }
 
+function claimFail(step, reason, detail) {
+  var message = step + "：" + reason;
+  if (detail) message += "\n" + String(detail).slice(0, 300);
+  log("CLAIM FAIL " + message);
+  var now = Date.now();
+  var last = Number(readStore(KEY_FAIL_NOTIFY) || 0);
+  if (!last || now - last > 2 * 60 * 60 * 1000) {
+    writeStore(KEY_FAIL_NOTIFY, String(now));
+    notify(
+      "中国移动领奖失败",
+      step,
+      message +
+        "\n打开一次中国移动 App 刷新登录态后，脚本会在 06:00-11:30 的重试窗口自动补领。"
+    );
+  } else {
+    log("claim failure notification throttled");
+  }
+  finish();
+}
+
 function toText(value) {
   if (value === null || value === undefined) return "";
   return String(value).replace(/^\s+|\s+$/g, "");
@@ -527,7 +547,8 @@ function step0(settings, callback) {
   });
 }
 
-function step1(settings, date) {
+function step1(settings, date, onSuccess, onFailure) {
+  var failFn = onFailure || fail;
   log("1/4 open sso login page");
   request(
     "get",
@@ -543,10 +564,10 @@ function step1(settings, date) {
       node: settings.node,
     },
     function (error, response, data) {
-      if (error) return fail("登录页", String(error));
+      if (error) return failFn("登录页", String(error));
       var status = response ? Number(response.status) : 0;
       if (status !== 200) {
-        return fail(
+        return failFn(
           "登录页",
           "HTTP " + status,
           bodyText(data)
@@ -557,13 +578,15 @@ function step1(settings, date) {
         html
       );
       if (!match) {
-        return fail("登录页", "未找到 loginPath", html);
+        return failFn("登录页", "未找到 loginPath", html);
       }
       var loginPath = match[1].replace(/&amp;/g, "&");
       step2(
         settings,
         date,
-        resolveLoginUrl(ssoLoginUrl(settings), loginPath)
+        resolveLoginUrl(ssoLoginUrl(settings), loginPath),
+        onSuccess,
+        onFailure
       );
     }
   );
@@ -632,7 +655,13 @@ function loginOnce(settings, loginUrl, jwtToken, token, callback) {
   );
 }
 
-function step2(settings, date, loginUrl) {
+function step2(settings, date, loginUrl, onSuccess, onFailure) {
+  var failFn = onFailure || fail;
+  var nextStep =
+    onSuccess ||
+    function (nextSettings, nextDate, pageUrl) {
+      step3(nextSettings, nextDate, pageUrl);
+    };
   var attempts = [];
   if (settings.jwtToken) {
     attempts.push({
@@ -654,7 +683,7 @@ function step2(settings, date, loginUrl) {
 
   function next() {
     if (index >= attempts.length) {
-      return fail(
+      return failFn(
         "登录接口",
         lastReason || "jwt/token 均登录失败",
         lastDetail
@@ -676,7 +705,7 @@ function step2(settings, date, loginUrl) {
         }
         var info = result.info || {};
         if (!info.url) {
-          return fail("登录接口", "缺少签到页 URL", result.detail);
+          return failFn("登录接口", "缺少签到页 URL", result.detail);
         }
         if (info.jwt && String(info.jwt) !== settings.jwtToken) {
           settings.jwtToken = String(info.jwt);
@@ -684,7 +713,7 @@ function step2(settings, date, loginUrl) {
           log("jwtToken rotated and saved");
         }
         log("login " + attempt.label + " success");
-        step3(settings, date, absoluteUrl(String(info.url)));
+        nextStep(settings, date, absoluteUrl(String(info.url)));
       }
     );
   }
@@ -710,7 +739,13 @@ function captureDomarkUrl(settings, html) {
   log("domark url captured: " + url);
 }
 
-function step3(settings, date, pageUrl) {
+function step3(settings, date, pageUrl, onSuccess, onFailure) {
+  var failFn = onFailure || fail;
+  var nextStep =
+    onSuccess ||
+    function () {
+      step4(settings, date);
+    };
   log("3/4 open check-in page");
   request(
     "get",
@@ -727,11 +762,11 @@ function step3(settings, date, pageUrl) {
       node: settings.node,
     },
     function (error, response, data) {
-      if (error) return fail("签到页", String(error));
+      if (error) return failFn("签到页", String(error));
       var status = response ? Number(response.status) : 0;
       var html = bodyText(data);
       if (status !== 200) {
-        return fail("签到页", "HTTP " + status, html);
+        return failFn("签到页", "HTTP " + status, html);
       }
       captureDomarkUrl(settings, html);
       var setCookie = headerValue(response.headers, "set-cookie");
@@ -740,7 +775,7 @@ function step3(settings, date, pageUrl) {
         "QWHD_SESSION_TOKEN"
       );
       if (setCookie && !sessionToken) {
-        return fail(
+        return failFn(
           "签到页",
           "Set-Cookie 中没有 QWHD_SESSION_TOKEN",
           html
@@ -751,7 +786,7 @@ function step3(settings, date, pageUrl) {
       } else {
         log("Set-Cookie not exposed; rely on Loon auto-cookie");
       }
-      step4(settings, date);
+      nextStep();
     }
   );
 }
@@ -972,7 +1007,7 @@ function queryMarkStatus(settings, callback) {
     function (error, response, data) {
       if (error) {
         log("markstatus error: " + error);
-        callback(null);
+        callback(null, String(error));
         return;
       }
       var status = response ? Number(response.status) : 0;
@@ -990,10 +1025,13 @@ function queryMarkStatus(settings, callback) {
             " " +
             body.slice(0, 120)
         );
-        callback(null);
+        var reason = json
+          ? toText(json.msg || json.code || "HTTP " + status)
+          : "HTTP " + status;
+        callback(null, reason);
         return;
       }
-      callback(json.data);
+      callback(json.data, "");
     }
   );
 }
@@ -1046,12 +1084,13 @@ function finishAwards(settings, date, data, signText, subtitle) {
   });
 }
 
-function claimOnly(settings, date) {
-  log("今日已签到，检查可领奖励");
-  queryMarkStatus(settings, function (data) {
+function claimStatus(settings, date) {
+  queryMarkStatus(settings, function (data, reason) {
     if (!data) {
-      log("markstatus unavailable; skip claim");
-      finish();
+      claimFail(
+        "领取接口",
+        reason || "markstatus 未返回有效数据"
+      );
       return;
     }
     claimAwards(settings, data, function (results) {
@@ -1071,6 +1110,28 @@ function claimOnly(settings, date) {
       }
       finish();
     });
+  });
+}
+
+function claimOnly(settings, date) {
+  log("今日已签到，登录后检查可领奖励");
+  step0(settings, function () {
+    step1(
+      settings,
+      date,
+      function (nextSettings, nextDate, pageUrl) {
+        step3(
+          nextSettings,
+          nextDate,
+          pageUrl,
+          function () {
+            claimStatus(nextSettings, nextDate);
+          },
+          claimFail
+        );
+      },
+      claimFail
+    );
   });
 }
 
