@@ -6,7 +6,7 @@
 
 在 Loon → 配置 → 插件 → 添加插件，填入以下任一地址：
 
-- jsDelivr 固定版本（推荐，避免 CDN 缓存）：`https://cdn.jsdelivr.net/gh/hahapkpk/tools@c5756e0/cmcc-checkin/cmcc-checkin.plugin`
+- jsDelivr 固定版本（推荐，避免 CDN 缓存）：`https://cdn.jsdelivr.net/gh/hahapkpk/tools@39f0931/cmcc-checkin/cmcc-checkin.plugin`
 - jsDelivr：`https://cdn.jsdelivr.net/gh/hahapkpk/tools@main/cmcc-checkin/cmcc-checkin.plugin`
 - GitHub raw：`https://raw.githubusercontent.com/hahapkpk/tools/main/cmcc-checkin/cmcc-checkin.plugin`
 
@@ -62,6 +62,7 @@
 - 登录顺序是 jwt → token → refreshSession 后续期 token；旧 jwt 过期不会直接导致签到失败。
 - `cmcc-keepalive.loon.js` 每小时重放一次 App 的 `refreshSession`，保持 App 会话不过夜失效；频率过高会触发服务端 429 限流，因此不要改回每 10 分钟。若手机长期关机、App 被卸载重装，或通知提示登录状态过期，需要打开 App 重新登录后抓一次。
 - 主签到成功或返回“今日已签到”后，会把日期写入 `cmcc_checkin_date`；随后读取 `taskAwardChance` / `accumulateTaskInfo` / `fullmarkTask`，对已达标未领取的奖励 POST `/mark31/taskAward/{id}`，成功或确认已领取后写入 `cmcc_claim_date`。当天后续重试直接跳过；登录态失效时通知最多 2 小时一次，避免 06:00-11:30 的窗口反复弹窗。
+- 如果当天已经签到、只是补领奖励，脚本会先重新走 `qwhdsso` 登录并打开签到页拿新的 `QWHD_SESSION_TOKEN`，再查 `markstatus`。这样不会因为旧会话返回 `GOTO_LOGIN` 而跳过领奖。
 - `domark` 只负责签到；App 签到后弹出的“500M 日包流量券”等累计/连签奖励属于 `taskAward` 领取动作。脚本现在会自动完成这一步，通知里会显示“领取成功：500MB日包流量券”之类的奖品名。
 - Loon 的 Cron 依赖 Loon/VPN 保持运行；iOS 后台调度可能有延迟，不保证精确到秒。
 - 不要同时让电脑端和手机端在 06:00-11:30 使用同一份 `jwtToken` 签到，可能互相轮换导致失败。建议只保留一个主签到端，另一端作为手动备用。
