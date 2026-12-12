@@ -17,6 +17,8 @@ var DEFAULT_CHANNEL_ID = "P00000132551";
 var SSO_BASE = "https://wx.10086.cn/qwhdsso";
 var DEFAULT_DOMARK_URL =
   "https://wx.10086.cn/qwhdhub/api/mark/mark31/domark";
+var API_MARK = "https://wx.10086.cn/qwhdhub/api/mark/mark31";
+var MAX_AWARDS = 10;
 var USER_AGENT =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) " +
   "AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148/wkwebview " +
@@ -42,6 +44,7 @@ var KEY_REFRESH_XQEN = "cmcc_refresh_xqen";
 var KEY_REFRESH_UA = "cmcc_refresh_ua";
 var KEY_REFRESH_COOKIE = "cmcc_refresh_cookie";
 var KEY_SIGNED_DATE = "cmcc_checkin_date";
+var KEY_CLAIM_DATE = "cmcc_claim_date";
 var KEY_FAIL_NOTIFY = "cmcc_checkin_fail_notify";
 
 var finished = false;
@@ -87,6 +90,10 @@ function fail(step, reason, detail) {
 function markSigned(date) {
   writeStore(KEY_SIGNED_DATE, date);
   writeStore(KEY_FAIL_NOTIFY, "");
+}
+
+function markClaimed(date) {
+  writeStore(KEY_CLAIM_DATE, date);
 }
 
 function toText(value) {
@@ -771,20 +778,309 @@ function classify(text, httpStatus) {
   return "failure";
 }
 
+function markHeaders(settings) {
+  return {
+    "Content-Type": "application/json;charset=UTF-8",
+    Origin: "https://wx.10086.cn",
+    Referer: actUrl(settings),
+    "User-Agent": USER_AGENT,
+    "login-check": "1",
+    "x-requested-with": "XMLHttpRequest",
+  };
+}
+
+function parseJsonObject(text) {
+  try {
+    var value = JSON.parse(text);
+    return value && typeof value === "object" ? value : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+function collectAwardIds(data) {
+  var awards = [];
+  var seen = {};
+  var pools = [
+    "taskAwardChance",
+    "accumulateTaskInfo",
+    "fullmarkTask",
+  ];
+  for (var i = 0; i < pools.length; i++) {
+    var pool = data[pools[i]];
+    if (!pool) continue;
+    if (Object.prototype.toString.call(pool) !== "[object Array]") {
+      pool = [pool];
+    }
+    for (var j = 0; j < pool.length; j++) {
+      var task = pool[j];
+      if (!task || typeof task !== "object") continue;
+      var id = toText(task.id);
+      if (!id || seen[id]) continue;
+      var lack = task.lackDay;
+      if (
+        !(
+          lack === null ||
+          lack === undefined ||
+          lack === "" ||
+          lack === 0 ||
+          lack === "0"
+        )
+      ) {
+        continue;
+      }
+      if (toText(task.status) === "1") continue;
+      seen[id] = true;
+      awards.push({ id: id, task: task });
+      if (awards.length >= MAX_AWARDS) return awards;
+    }
+  }
+  return awards;
+}
+
+function awardName(task) {
+  if (task && task.prize && typeof task.prize === "object") {
+    var prizeName = toText(task.prize.name);
+    if (prizeName) return prizeName;
+  }
+  if (!task) return "";
+  return toText(task.lotteryText || task.prizeAlertText);
+}
+
+function claimAwards(settings, data, callback) {
+  if (!data) {
+    callback([]);
+    return;
+  }
+  var awards = collectAwardIds(data);
+  if (!awards.length) {
+    callback([]);
+    return;
+  }
+  var results = [];
+  var index = 0;
+  function next() {
+    if (index >= awards.length) {
+      callback(results);
+      return;
+    }
+    var award = awards[index++];
+    var fallback = awardName(award.task);
+    request(
+      "post",
+      {
+        url: API_MARK + "/taskAward/" + encodeURIComponent(award.id),
+        headers: markHeaders(settings),
+        body: "{}",
+        node: settings.node,
+      },
+      function (error, response, data) {
+        if (error) {
+          log("claim " + award.id + " error: " + error);
+          results.push({
+            id: award.id,
+            ok: false,
+            name: fallback,
+            msg: String(error),
+          });
+          return next();
+        }
+        var status = response ? Number(response.status) : 0;
+        var body = bodyText(data);
+        var json = parseJsonObject(body);
+        var code = json ? toText(json.code) : "";
+        var msg = json ? toText(json.msg) : "";
+        var info =
+          json && json.data && typeof json.data === "object"
+            ? json.data
+            : {};
+        var name = toText(info.prizeName) || fallback;
+        var value = toText(info.prizeValue);
+        var category = toText(info.prizeCategory);
+        var unit =
+          category === "FLOW" ? "MB" : category === "FEE" ? "元" : "";
+        var amount = value ? value + unit : "";
+        var already =
+          /已领|状态异常|重复领取/.test(msg) ||
+          /已领|状态异常|重复领取/.test(body);
+        var ok =
+          code === "SUCCESS" ||
+          (json && json.success === true) ||
+          /领取成功|兑换成功/.test(body) ||
+          already;
+        log(
+          "claim " +
+            award.id +
+            " HTTP " +
+            status +
+            " " +
+            (ok ? "ok" : "failed") +
+            " " +
+            (name || msg || body).slice(0, 120)
+        );
+        results.push({
+          id: award.id,
+          ok: ok,
+          name: name,
+          amount: amount,
+          msg: msg,
+          already: already,
+        });
+        next();
+      }
+    );
+  }
+  next();
+}
+
+function claimSummary(results) {
+  var lines = [];
+  for (var i = 0; i < results.length; i++) {
+    var item = results[i];
+    if (item.already) {
+      lines.push(
+        "已领取过：" +
+          (item.name || "任务" + item.id) +
+          (item.amount ? "（" + item.amount + "）" : "")
+      );
+    } else if (item.ok) {
+      lines.push(
+        "领取成功：" +
+          (item.name || "任务" + item.id) +
+          (item.amount ? "（" + item.amount + "）" : "")
+      );
+    } else {
+      lines.push(
+        "领取失败：任务" +
+          item.id +
+          (item.msg ? " " + item.msg : "")
+      );
+    }
+  }
+  return lines.join("\n");
+}
+
+function queryMarkStatus(settings, callback) {
+  request(
+    "post",
+    {
+      url: API_MARK + "/markstatus",
+      headers: markHeaders(settings),
+      body: "{}",
+      node: settings.node,
+    },
+    function (error, response, data) {
+      if (error) {
+        log("markstatus error: " + error);
+        callback(null);
+        return;
+      }
+      var status = response ? Number(response.status) : 0;
+      var body = bodyText(data);
+      var json = parseJsonObject(body);
+      if (
+        status !== 200 ||
+        !json ||
+        toText(json.code) !== "SUCCESS" ||
+        !json.data
+      ) {
+        log(
+          "markstatus failed HTTP " +
+            status +
+            " " +
+            body.slice(0, 120)
+        );
+        callback(null);
+        return;
+      }
+      callback(json.data);
+    }
+  );
+}
+
+function finishAwards(settings, date, data, signText, subtitle) {
+  var payload =
+    data && data.data && typeof data.data === "object"
+      ? data.data
+      : data;
+  function done(results) {
+    markSigned(date);
+    var allOk = true;
+    for (var i = 0; i < results.length; i++) {
+      if (!results[i].ok) allOk = false;
+    }
+    if (allOk) markClaimed(date);
+    var lines = [date];
+    if (results.length) {
+      lines.push(claimSummary(results));
+    } else {
+      lines.push("今日无额外可领奖励");
+    }
+    if (signText) lines.push(signText.slice(0, 200));
+    notify("中国移动签到", subtitle, lines.join("\n"));
+    finish();
+  }
+
+  if (payload) {
+    claimAwards(settings, payload, function (results) {
+      if (results.length) {
+        done(results);
+        return;
+      }
+      queryMarkStatus(settings, function (statusData) {
+        if (!statusData) {
+          done([]);
+          return;
+        }
+        claimAwards(settings, statusData, done);
+      });
+    });
+    return;
+  }
+  queryMarkStatus(settings, function (statusData) {
+    if (!statusData) {
+      done([]);
+      return;
+    }
+    claimAwards(settings, statusData, done);
+  });
+}
+
+function claimOnly(settings, date) {
+  log("今日已签到，检查可领奖励");
+  queryMarkStatus(settings, function (data) {
+    if (!data) {
+      log("markstatus unavailable; skip claim");
+      finish();
+      return;
+    }
+    claimAwards(settings, data, function (results) {
+      var allOk = true;
+      for (var i = 0; i < results.length; i++) {
+        if (!results[i].ok) allOk = false;
+      }
+      if (allOk) markClaimed(date);
+      if (results.length) {
+        notify(
+          "中国移动签到",
+          "奖励领取",
+          date + "\n" + claimSummary(results)
+        );
+      } else {
+        log("今日无额外可领奖励");
+      }
+      finish();
+    });
+  });
+}
+
 function step4(settings, date) {
   log("4/4 domark " + date);
   request(
     "post",
     {
       url: settings.domarkUrl || DEFAULT_DOMARK_URL,
-      headers: {
-        "Content-Type": "application/json;charset=UTF-8",
-        Origin: "https://wx.10086.cn",
-        Referer: actUrl(settings),
-        "User-Agent": USER_AGENT,
-        "login-check": "1",
-        "x-requested-with": "XMLHttpRequest",
-      },
+      headers: markHeaders(settings),
       body: JSON.stringify({ date: date }),
       node: settings.node,
     },
@@ -795,21 +1091,9 @@ function step4(settings, date) {
       var result = classify(text, status);
       log("result " + result + " " + text.slice(0, 300));
       if (result === "already") {
-        markSigned(date);
-        notify(
-          "中国移动签到",
-          "今日已签到",
-          date + "\n" + text.slice(0, 200)
-        );
-        finish();
+        finishAwards(settings, date, parseJsonObject(text), text, "今日已签到");
       } else if (result === "success") {
-        markSigned(date);
-        notify(
-          "中国移动签到",
-          "签到成功",
-          date + "\n" + text.slice(0, 200)
-        );
-        finish();
+        finishAwards(settings, date, parseJsonObject(text), text, "签到成功");
       } else if (result === "failure") {
         fail("签到", "接口返回失败", text);
       } else {
@@ -825,13 +1109,28 @@ function step4(settings, date) {
 }
 
 function main() {
-  if (readStore(KEY_SIGNED_DATE) === today()) {
-    log("今日已签到，跳过本次重试");
+  var date = today();
+  if (
+    readStore(KEY_SIGNED_DATE) === date &&
+    readStore(KEY_CLAIM_DATE) === date
+  ) {
+    log("今日已签到且奖励已处理，跳过本次重试");
     return finish();
   }
   var argument =
     typeof $argument === "undefined" ? null : $argument;
   var settings = loadSettings(argument);
+  if (readStore(KEY_SIGNED_DATE) === date) {
+    if (!settings.jwtToken && !settings.token) {
+      log("今日已签到，但缺少登录态，无法补领奖励");
+      return finish();
+    }
+    if (!settings.yx || !settings.userCheckId) {
+      log("今日已签到，但缺少 yx/userCheckId，无法补领奖励");
+      return finish();
+    }
+    return claimOnly(settings, date);
+  }
   if (!settings.jwtToken && !settings.token) {
     return fail(
       "配置",
@@ -846,7 +1145,6 @@ function main() {
       settingsStatus(settings)
     );
   }
-  var date = today();
   log(
     "date " +
       date +

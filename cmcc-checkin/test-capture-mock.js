@@ -602,6 +602,7 @@ function runCheckinSkipSignedDateTest() {
     String(now.getDate()).padStart(2, "0");
   const store = {
     cmcc_checkin_date: today,
+    cmcc_claim_date: today,
     cmcc_jwt_token: "jwt-from-store",
     cmcc_session_token: "token-from-store",
     cmcc_yx: "yx-from-store",
@@ -754,7 +755,35 @@ function runCheckinSuccessMarksDateTest() {
               code: "SUCCESS",
               success: true,
               msg: "签到成功",
-              data: null,
+              data: {
+                markPrize: null,
+                taskAwardChance: [
+                  {
+                    id: "312781",
+                    taskType: "accumulate",
+                    num: "12",
+                    prizeType: "1",
+                    prize: null,
+                    lackDay: null,
+                    status: null,
+                  },
+                ],
+              },
+            })
+          );
+          return;
+        }
+        if (options.url.indexOf("/taskAward/312781") >= 0) {
+          callback(
+            null,
+            { status: 200, headers: {} },
+            JSON.stringify({
+              code: "SUCCESS",
+              data: {
+                prizeName: "500MB日包流量券",
+                prizeValue: 500,
+                prizeCategory: "FLOW",
+              },
             })
           );
           return;
@@ -791,15 +820,27 @@ function runCheckinSuccessMarksDateTest() {
   vm.runInNewContext(checkinSource, sandbox, {
     filename: "cmcc-checkin.loon.js",
   });
-  assert(requests.length === 4, "success flow should make four requests");
+  assert(
+    requests.length === 5,
+    "success flow should sign in and claim the task award"
+  );
   assert(
     store.cmcc_checkin_date === today,
     "successful domark should persist today's signed date"
   );
   assert(
+    store.cmcc_claim_date === today,
+    "successful task award should persist today's claim date"
+  );
+  assert(
     notifications.length === 1 &&
       notifications[0].subtitle === "签到成功",
     "successful domark should send one success notification"
+  );
+  assert(
+    notifications[0].body.indexOf("500MB日包流量券") >= 0,
+    "success notification should include the claimed award: " +
+      notifications[0].body
   );
   assert(doneCount === 1, "successful flow should finish once");
 }
@@ -872,6 +913,138 @@ function runCheckinFailureThrottleTest() {
   assert(doneCount === 1, "throttled failure should still finish once");
 }
 
+function runCheckinClaimOnlyTest() {
+  const checkinSource = fs.readFileSync(
+    path.join(__dirname, "cmcc-checkin.loon.js"),
+    "utf8"
+  );
+  const now = new Date();
+  const today =
+    String(now.getFullYear()) +
+    String(now.getMonth() + 1).padStart(2, "0") +
+    String(now.getDate()).padStart(2, "0");
+  const store = {
+    cmcc_checkin_date: today,
+    cmcc_jwt_token: "jwt-from-store",
+    cmcc_session_token: "token-from-store",
+    cmcc_yx: "yx-from-store",
+    cmcc_user_check_id: "check-id-from-store",
+  };
+  const notifications = [];
+  const requests = [];
+  let doneCount = 0;
+  const sandbox = {
+    $argument: {},
+    $persistentStore: {
+      read(key) {
+        return Object.prototype.hasOwnProperty.call(store, key)
+          ? store[key]
+          : null;
+      },
+      write(value, key) {
+        store[key] = String(value);
+        return true;
+      },
+    },
+    $httpClient: {
+      get() {
+        throw new Error("claim-only must not open the login page");
+      },
+      post(options, callback) {
+        requests.push(options.url);
+        if (options.url.indexOf("/markstatus") >= 0) {
+          callback(
+            null,
+            { status: 200, headers: {} },
+            JSON.stringify({
+              code: "SUCCESS",
+              data: {
+                taskAwardChance: [
+                  {
+                    id: "312781",
+                    taskType: "accumulate",
+                    num: "12",
+                    prizeType: "1",
+                    prize: null,
+                    lackDay: null,
+                    status: null,
+                  },
+                ],
+              },
+            })
+          );
+          return;
+        }
+        if (options.url.indexOf("/taskAward/312781") >= 0) {
+          callback(
+            null,
+            { status: 200, headers: {} },
+            JSON.stringify({
+              code: "SUCCESS",
+              data: {
+                prizeName: "500MB日包流量券",
+                prizeValue: 500,
+                prizeCategory: "FLOW",
+              },
+            })
+          );
+          return;
+        }
+        callback(null, { status: 500, headers: {} }, "unexpected post");
+      },
+    },
+    $notification: {
+      post(title, subtitle, body) {
+        notifications.push({ title, subtitle, body });
+      },
+    },
+    $done() {
+      doneCount += 1;
+    },
+    console: { log() {} },
+    setTimeout,
+    Date,
+    Math,
+    JSON,
+    String,
+    Number,
+    Object,
+    RegExp,
+    Error,
+    encodeURIComponent,
+    decodeURIComponent,
+    escape,
+    TextDecoder,
+    TextEncoder,
+    Uint8Array,
+    ArrayBuffer,
+  };
+  vm.runInNewContext(checkinSource, sandbox, {
+    filename: "cmcc-checkin.loon.js",
+  });
+  assert(
+    requests.length === 2 &&
+      requests[0].indexOf("/markstatus") >= 0 &&
+      requests[1].indexOf("/taskAward/312781") >= 0,
+    "claim-only should query status and claim the pending award"
+  );
+  assert(
+    requests.every((url) => url.indexOf("/domark") < 0),
+    "claim-only must not sign in again"
+  );
+  assert(
+    store.cmcc_claim_date === today,
+    "claim-only should persist today's claim date"
+  );
+  assert(
+    notifications.length === 1 &&
+      notifications[0].subtitle === "奖励领取" &&
+      notifications[0].body.indexOf("500MB日包流量券") >= 0,
+    "claim-only should notify the claimed award"
+  );
+  assert(doneCount === 1, "claim-only should finish once");
+}
+
 runLoginTest();
 runWedrechargeNoOverwriteTest();
 runCookieYxTest();
@@ -892,5 +1065,6 @@ runKeepaliveCookieTest();
 runCheckinSkipSignedDateTest();
 runCheckinSuccessMarksDateTest();
 runCheckinFailureThrottleTest();
+runCheckinClaimOnlyTest();
 
-console.log("capture mock tests passed: 19 scenarios + storage contract");
+console.log("capture mock tests passed: 20 scenarios + storage contract");
