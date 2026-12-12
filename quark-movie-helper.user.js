@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         夸克链接预检与保存重命名（手机适配）
 // @namespace    local.codex
-// @version      1.0.3
+// @version      1.0.4
 // @description  电影页预检夸克链接，传递片名，在夸克分享页保存后重命名；含回收站面板。
 // @author       hahapkpk
 // @license      MIT
@@ -299,7 +299,8 @@ if (location.hostname === 'pan.quark.cn') {
   const seen = new Set();
   const initialTitle = getSourceTitle();
   let lastName = cleanMovieName(initialTitle);
-  let lastStatus = '等待网页转存';
+  let routeLabel = '';
+  let lastStatus = 'v1.0.4 · 等待网页转存';
   let lastColor = '#64748b';
   try { hookSaveAPI(); } catch (err) {
     setStatus('无法监听网页保存，请检查脚本权限', '#b91c1c');
@@ -381,6 +382,7 @@ if (location.hostname === 'pan.quark.cn') {
   }
 
   function setStatus(text, color = '#64748b') {
+    text = 'v1.0.4 · ' + routeLabel + text;
     lastStatus = text;
     lastColor = color;
     const el = document.getElementById(`${SCRIPT_ID}-status`);
@@ -399,8 +401,9 @@ if (location.hostname === 'pan.quark.cn') {
   }
 
   // 仅在本次转存所属的手机接口使用网页会话，禁止重定向和跨域转交。
-  function mobileSave(url) {
-    return url?.origin === 'https://drive-m.quark.cn' && url.pathname.endsWith('/sharepage/save');
+  function isShareSave(url) {
+    return !!url && ['drive-m.quark.cn', 'drive-h.quark.cn'].includes(url.hostname)
+      && url.pathname.endsWith('/sharepage/save');
   }
   function observeResult(url, body, mobileSession) {
     const data = body?.data;
@@ -417,7 +420,9 @@ if (location.hostname === 'pan.quark.cn') {
     if (seen.has(id)) return;
     seen.add(id);
     const api = url.hostname === 'pan.quark.cn' ? API : url.origin + '/1/clouddrive';
-    const mobile = mobileSave(url);
+    const mobile = isShareSave(url) && (url.hostname === 'drive-m.quark.cn' ||
+      url.searchParams.get('fr') === 'h5' || !!mobileSession);
+    routeLabel = url.hostname.split('.')[0] + (mobile ? '/H5' : '/PC') + ' · ';
     const context = {
       api, mobile,
       params: mobile ? 'pr=ucpro&fr=h5' : PARAMS,
@@ -440,7 +445,7 @@ if (location.hostname === 'pan.quark.cn') {
     };
     xhr.open = function (method, url, ...rest) {
       saves.delete(this);
-      if (mobileSave(endpoint(url))) saves.set(this, '');
+      if (isShareSave(endpoint(url))) saves.set(this, '');
       this._qsrUrl = url;
       return origOpen.call(this, method, url, ...rest);
     };
@@ -472,7 +477,7 @@ if (location.hostname === 'pan.quark.cn') {
         const target = endpoint(url);
         if (target) {
           let session;
-          if (mobileSave(target)) {
+          if (isShareSave(target)) {
             try { session = new Headers(init?.headers ?? input?.headers).get('x-clouddrive-st'); } catch (_) {}
           }
           p.then(r => r.clone().json()).then(d => observeResult(target, d, session)).catch(() => {
@@ -576,7 +581,7 @@ if (location.hostname === 'pan.quark.cn') {
         const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
         let timer;
         try {
-          const query = fetch(base + '/task?' + params + '&task_id=' + encodeURIComponent(id) + '&retry_index=' + i,
+          const query = pageWindow.fetch(base + '/task?' + params + '&task_id=' + encodeURIComponent(id) + '&retry_index=' + i,
             { credentials: 'include', headers, redirect: 'error', signal: ctrl?.signal, cache: 'no-store' }).then(async r => {
               if (r.status === 401) return {status:401};
               if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -602,7 +607,8 @@ if (location.hostname === 'pan.quark.cn') {
       // 任务刚完成时文件可能还没落盘，第一次多等一会儿
       await sleep(i === 0 ? 1500 : 1200);
       try {
-        const res = await fetch(`${mobile || i === 0 ? api : API}/file/rename?${params}`, {
+        const base = !mobile && api === 'https://drive-h.quark.cn/1/clouddrive' ? API : api;
+        const res = await pageWindow.fetch(`${base}/file/rename?${params}`, {
           method: 'POST',
           credentials: 'include',
           redirect: 'error',
@@ -610,12 +616,13 @@ if (location.hostname === 'pan.quark.cn') {
           body: JSON.stringify({ fid, file_name: name })
         });
         const d = await res.json();
-        if (mobile && (res.status === 401 || Number(d.code) === 31001 || /require login/i.test(d.message))) {
+        if (res.status === 401 || Number(d.code) === 31001 || /require login/i.test(d.message)) {
+          if (!mobile) return {ok:false, message:'电脑端未登录，请在同一浏览器打开 pan.quark.cn/list 登录', network:false};
           return { ok: false, message: headers['x-clouddrive-st']
             ? '夸克未认可手机登录状态，请切换电脑模式登录后再试'
             : '未取得手机网页登录状态，请重新打开分享页登录后再试', network: false };
         }
-        if (!mobile && i === 0 && api !== API && [401,403,404].includes(res.status)) continue;
+
         if (Number(d.code) === 0 && d.code != null) return { ok: true };
         // 业务错误（重名、非法字符等）重试没有意义
         return { ok: false, message: d.message || `code ${d.code}`, network: false };
