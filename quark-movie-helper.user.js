@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         夸克链接预检与保存重命名（手机适配）
 // @namespace    local.codex
-// @version      1.0.7
+// @version      1.0.8
 // @description  电影页预检夸克链接，传递片名，在夸克分享页保存后重命名；含回收站面板。
 // @author       hahapkpk
 // @license      MIT
@@ -394,7 +394,7 @@ if (location.hostname === 'pan.quark.cn') {
   const initialTitle = getSourceTitle();
   let lastName = cleanMovieName(initialTitle);
   let routeLabel = '';
-  let lastStatus = 'v1.0.7 · 等待网页转存';
+  let lastStatus = 'v1.0.8 · 等待网页转存';
   let lastColor = '#64748b';
   try { hookSaveAPI(); } catch (err) {
     setStatus('无法监听网页保存，请检查脚本权限', '#b91c1c');
@@ -415,8 +415,146 @@ if (location.hostname === 'pan.quark.cn') {
   }
 
   // 只改桌面分享页的显示。保留站点的原生选择、登录、目录和保存流程。
+  function mobilePage() {
+    return routeLabel.includes('/H5') || !!document.querySelector('script[src*="cloud-drive-share-h5/"]');
+  }
+  function desktopPage() {
+    return !mobilePage() && !!document.querySelector('.share-detail-content, [class*="DetailLayout--share-detail-container--"],script[src*="cloud-drive-web/"][src*="share.js"]');
+  }
+  let autoRename = true;
+  let loginState = 'unknown';
+  let loginCheck = null;
+  let verifiedAt = 0;
+  let loginAttempt = false;
+  function showLoginState(state) {
+    loginState = state;
+    const bar = document.getElementById(SCRIPT_ID);
+    if (!bar?.querySelector('.qsr-account')) return;
+    bar.dataset.auth = state;
+    const account = bar.querySelector('.qsr-account');
+    const note = bar.querySelector('.qsr-login');
+    account.textContent = {in:'✓ 电脑版已登录',out:'请登录',unknown:'检查登录',checking:'正在检查…'}[state];
+    if (state === 'out') note.hidden = false;
+    if (state === 'in') {
+      note.hidden = true;
+      if (loginAttempt) {
+        loginAttempt = false;
+        setStatus('已登录，请核对文件和保存位置后继续','#047857');
+      }
+    }
+  }
+  async function checkAccount(force = false) {
+    if (loginCheck) return loginCheck;
+    if (!force && Date.now()-verifiedAt < 30000) return loginState;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 5500);
+    loginCheck = (async () => {
+      try {
+        const response = await pageWindow.fetch('/account/info?pr=ucpro&fr=pc', {
+          credentials:'same-origin', cache:'no-store', redirect:'error', signal:ctrl.signal
+        });
+        const body = await response.json();
+        const user = body?.data;
+        if (response.status === 401 || ['NO_AUTH','AUTH_ERROR','AUTH_ERROR:50051','AUTH_ERROR:50052'].includes(body.code)
+            || (body.success === true && (!user || !Object.keys(user).length))) {
+          showLoginState('out');
+        } else if (response.ok && body.success === true && (user.uid || user.nickname || user.userId || user.avatarUri)) {
+          showLoginState('in');
+        } else if (loginState !== 'out') showLoginState('unknown');
+        verifiedAt = Date.now();
+      } catch (_) {
+        if (loginState !== 'out') showLoginState('unknown');
+      } finally { clearTimeout(timer); }
+      return loginState;
+    })();
+    try { return await loginCheck; } finally { loginCheck = null; }
+  }
+  function attachBlueCard(bar, toggle) {
+    const input = bar.querySelector('input');
+    const status = bar.querySelector('[role=status]');
+    const header = document.createElement('div');
+    header.className = 'qsr-head';
+    header.innerHTML = `<strong><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 18a5 5 0 1 1 0-10 6 6 0 0 1 12 1 4.5 4.5 0 1 1 0 9M12 21V11m-4 4 4-4 4 4"/></svg>夸克网盘</strong><button type="button" class="qsr-account">检查登录</button>`;
+    header.append(toggle);
+    const editor = document.createElement('div');
+    editor.className = 'qsr-editor';
+    const title = document.createElement('button');
+    title.type = 'button';
+    title.className = 'qsr-title';
+    title.setAttribute('aria-label','编辑转存后的名称');
+    const titleText = document.createElement('strong');
+    const subtitle = document.createElement('small');
+    title.append(titleText,subtitle);
+    function paintTitle() {
+      const name = input.value.trim();
+      const parts = name.match(/^(.+?)(?:\s+([A-Za-z가-힣].*?))?\s*\(((?:19|20)\d{2})\)$/u);
+      titleText.textContent = parts?.[1] || name || '填写转存后的名称';
+      subtitle.textContent = parts ? [parts[2],parts[3]].filter(Boolean).join(' · ') : '点此编辑片名';
+    }
+    paintTitle();
+    title.onclick = () => {
+      editor.classList.add('editing');
+      input.focus(); input.select();
+    };
+    input.addEventListener('input',paintTitle);
+    input.addEventListener('blur',()=>{ paintTitle(); editor.classList.remove('editing'); });
+    input.addEventListener('keydown',e=>{ if (e.key==='Enter' && !e.isComposing) {e.preventDefault();input.blur();} });
+    editor.append(title,input);
+    const login = document.createElement('div');
+    login.className = 'qsr-login';
+    login.hidden = true;
+    login.innerHTML = `<strong>请重新登录夸克网盘</strong><p>保留此页，登录后回来核对文件和保存位置。</p><div><button type="button">稍后再说</button><a href="https://pan.quark.cn/" target="_blank" rel="noopener noreferrer">去夸克登录 ↗</a></div>`;
+    login.querySelector('button').onclick = () => {login.hidden = true;};
+    login.querySelector('a').onclick = () => {loginAttempt = true;};
+    header.querySelector('.qsr-account').onclick = () => {
+      if (loginState === 'out') login.hidden = false;
+      checkAccount(true);
+    };
+    const controls = document.createElement('div');
+    controls.className = 'qsr-controls';
+    controls.innerHTML = `<button type="button" class="qsr-more" aria-expanded="false">分享详情 ⌄</button><button type="button" role="switch">自动改名<i></i></button>`;
+    const sw = controls.querySelector('[role=switch]');
+    sw.setAttribute('aria-checked',String(autoRename));
+    sw.onclick = () => {autoRename = !autoRename;sw.setAttribute('aria-checked',String(autoRename));};
+    const more = controls.querySelector('.qsr-more');
+    more.onclick = () => {
+      const open = document.documentElement.classList.toggle('qsr-details');
+      more.setAttribute('aria-expanded',String(open));
+      more.textContent = open ? '收起详情 ⌃' : '分享详情 ⌄';
+    };
+    bar.append(header,editor,status,login,controls);
+    bar.addEventListener('click',e=>e.stopPropagation());
+    const refresh = () => {
+      if (!bar.isConnected) {
+        window.removeEventListener('focus',refresh);
+        document.removeEventListener('visibilitychange',refresh);
+        return;
+      }
+      if (!document.hidden && document.documentElement.classList.contains('qsr-phone')) checkAccount(true);
+    };
+    bar.addEventListener('pointerdown',()=>{
+      if (Date.now()-verifiedAt > 60000 && document.documentElement.classList.contains('qsr-phone')) checkAccount();
+    });
+    window.addEventListener('focus',refresh);
+    document.addEventListener('visibilitychange',refresh);
+    setTimeout(()=>{ if (bar.isConnected) {showLoginState(loginState); refresh();} },0);
+  }
+  document.addEventListener('click',e=>{
+    if (!document.documentElement.classList.contains('qsr-phone') || !e.target.closest?.('.share-operate .share-save')) return;
+    if (loginState === 'out' && document.querySelector('#quark-save-rename .qsr-login')) {
+      e.preventDefault(); e.stopImmediatePropagation();
+      const note = document.querySelector('#quark-save-rename .qsr-login');
+      if (note) { note.hidden = false; note.scrollIntoView({block:'center'}); }
+      checkAccount(true);
+    }
+  },true);
   function setupPhoneView(bar) {
-    if (!document.querySelector('.share-detail-content, [class*="ShareDetail--"], [class*="DetailLayout--share-detail-container--"],script[src*="cloud-drive-web/"][src*="share.js"]')) return;
+    if (!desktopPage() || !document.querySelector('.share-info-wrap, [class*="share-info-wrap"]')) return;
+    const label = document.createElement('label');
+    label.htmlFor = SCRIPT_ID + '-input';
+    label.textContent = '转存后的名称';
+    label.style.display = 'none';
+    bar.prepend(label);
     const root = document.documentElement;
     const key = 'qsr-display-v1';
     const touch = navigator.maxTouchPoints > 0 || matchMedia('(pointer: coarse)').matches;
@@ -426,7 +564,8 @@ if (location.hostname === 'pan.quark.cn') {
     const toggle = document.createElement('button');
     toggle.type = 'button';
     toggle.style.cssText = 'border:1px solid #b6cef9;border-radius:9px;background:#eff6ff;padding:6px 10px;color:#17469a;min-height:36px;font:600 15px/1.25 system-ui;white-space:nowrap;cursor:pointer';
-    bar.append(toggle);
+    toggle.className = 'qsr-size';
+    attachBlueCard(bar,toggle);
     if (!document.getElementById('qsr-phone-css')) {
       const style = document.createElement('style');
       style.id = 'qsr-phone-css';
@@ -460,6 +599,79 @@ html.qsr-phone body [class*="DetailLayout--share-detail-container--"] [class*="D
 .qsr-phone .ant-modal {max-width:calc(100% - 16px)!important;top:12px!important;margin:0 auto!important}
 .qsr-phone .ant-modal-body {overflow:auto!important;max-height:var(--qsr-dialog-height)!important}
 .qsr-phone .ant-modal :is(.ant-btn,.ant-input,.ant-modal-title,.ant-tree-title) {font-size:17px!important;min-height:40px}
+.qsr-phone [class*="CommonFooter--footer--"],.qsr-phone [class*="DetailLayout--client-download--"] {display:none!important}
+.qsr-phone [class*="CommonHeader--wrap--"] {height:auto!important;padding:6px 12px!important}
+.qsr-phone [class*="CommonHeader--container--"] {min-height:40px;flex-wrap:wrap;gap:6px}
+.qsr-phone [class*="CommonHeader--logo--"] {max-width:32%;display:flex;align-items:center}
+.qsr-phone [class*="CommonHeader--logo--"] :is(img,svg) {max-width:100%;height:auto}
+.qsr-phone [class*="CommonHeader--right-wrap--"] {flex-wrap:wrap!important;min-width:0;max-width:100%;gap:6px}
+.qsr-phone .share-detail-content .share-content {border:0!important;border-radius:0!important;min-height:0!important}
+.qsr-phone .share-detail-content .share-info-wrap {padding:12px!important;gap:10px!important}
+.qsr-phone .share-info-wrap .share-info-right-content {min-width:0!important;flex:1 1 100%!important;margin:0!important}
+.qsr-phone .share-info-right-content :is(.ant-input-affix-wrapper,.ant-input-search,input) {width:100%!important;min-width:0!important;max-width:100%!important;margin:0!important;font-size:16px!important}
+.qsr-phone #quark-save-rename {display:grid!important;grid-template-columns:minmax(0,1fr) auto;align-items:center;background:#f2f6ff;border:1px solid #dce6fa;padding:9px 11px 11px!important;gap:8px!important}
+.qsr-phone #quark-save-rename label {display:block!important;font:600 15px/1.4 system-ui;color:#203755}
+.qsr-phone #quark-save-rename button {background:white!important;min-height:34px!important;font-size:14px!important;padding:5px 10px!important}
+.qsr-phone #quark-save-rename-input {grid-column:1/-1;grid-row:2;width:100%!important;min-width:0!important;padding:0 10px!important;border-color:#c9d8f2!important}
+.qsr-phone #quark-save-rename-input:focus {border-color:#235bdd!important;box-shadow:0 0 0 3px #235bdd1a}
+.qsr-phone #quark-save-rename-status {grid-column:1/-1;grid-row:3;line-height:1.35!important}
+.qsr-phone #quark-save-rename-status[data-ok] {color:#047856!important;font-weight:650!important}
+.qsr-phone .share-detail-content .share-content .file-list {flex:0 1 auto!important;height:auto!important;min-height:0!important}
+.qsr-phone .share-detail-content .list-file-share-height:not(:has(.share-grid,.view-thumbnail-content)),
+.qsr-phone .share-detail-content .list-file-share-height .ant-table-wrapper {height:auto!important;min-height:0!important;flex:0 1 auto!important}
+.qsr-phone .share-detail-content .file-list .ant-table-body {min-height:0!important;height:auto!important;max-height:var(--qsr-list-height)!important;overflow-y:auto!important}
+.qsr-phone .share-detail-content .file-list .ant-table-row td {height:54px!important;vertical-align:middle}
+.qsr-phone .share-detail-content .share-operate {border-top:1px solid #e8edf5!important;background:white;gap:6px}
+.qsr-phone .share-operate .share-path {background:#f7f9fc!important;border:1px solid #e1e7f0!important;border-radius:10px!important}
+.qsr-phone .share-operate .share-download {width:auto!important;min-width:78px!important;padding:0 12px!important;background:#eef3fc!important;border:0!important;color:#25447b!important}
+.qsr-phone .share-operate .share-save {font-weight:600!important;min-height:50px!important}
+#quark-save-rename :is(.qsr-head,.qsr-controls,.qsr-title,.qsr-login) {display:none}
+#quark-save-rename :is(.qsr-editor,.qsr-head) {display:contents}
+#quark-save-rename .qsr-head>:not(.qsr-size) {display:none}
+html.qsr-phone body,html.qsr-phone [class*="DetailLayout--share-detail-container--"] {background:#edf2fa!important}
+html.qsr-phone:not(.qsr-details) :is([class*="DetailLayout--header-wrap--"],[class*="CommonHeader--wrap--"],[class*="ShareDetail--header-wrap--"]) {display:none!important}
+html.qsr-phone:not(.qsr-details) .share-detail-content .share-info-wrap:has(#quark-save-rename)>:not(#quark-save-rename) {display:none!important}
+html.qsr-phone .share-detail-content {padding:14px 10px 24px!important;align-items:flex-start!important;justify-content:center!important}
+html.qsr-phone .share-detail-content .share-content {max-width:560px!important;margin:0 auto!important;border-radius:23px!important;box-shadow:0 8px 28px #24365612;background:white!important}
+html.qsr-phone .share-detail-content .share-info-wrap {padding:0!important;gap:0!important;border:none!important}
+html.qsr-phone .share-detail-content .share-info-wrap>:not(#quark-save-rename) {padding:10px!important}
+html.qsr-phone #quark-save-rename {order:-1;display:flex!important;flex-direction:column;flex-wrap:nowrap!important;align-items:stretch!important;width:100%!important;gap:0!important;padding:0!important;border:none;border-radius:23px 23px 0 0;overflow:hidden;background:radial-gradient(circle at 105% 38%,transparent 0 85px,#ffffff0d 86px 103px,#ffffff08 104px 123px,transparent 124px),linear-gradient(115deg,#205ff1,#284dd1);color:white;box-sizing:border-box}
+html.qsr-phone #quark-save-rename label {display:none!important}
+html.qsr-phone #quark-save-rename button {cursor:pointer;background:transparent!important;border:0!important;box-shadow:none;color:inherit;padding:0!important;font:500 14px/1.35 system-ui!important}
+html.qsr-phone #quark-save-rename .qsr-head,html.qsr-phone #quark-save-rename .qsr-head>*,html.qsr-phone #quark-save-rename .qsr-controls {display:flex;align-items:center;gap:8px}
+html.qsr-phone #quark-save-rename .qsr-head {padding:15px 17px 0;font-size:16px}
+html.qsr-phone #quark-save-rename .qsr-head strong {font-weight:600;white-space:nowrap}
+html.qsr-phone #quark-save-rename .qsr-head .qsr-account {margin-left:auto;font-size:13px!important}
+html.qsr-phone #quark-save-rename button.qsr-size {background:#ffffff26!important;min-width:40px;justify-content:center;font:600 16px system-ui!important}
+html.qsr-phone #quark-save-rename .qsr-editor {display:block;padding:16px 19px 19px}
+html.qsr-phone #quark-save-rename .qsr-title {display:block;position:relative;text-align:left;width:100%;padding-right:28px!important;overflow-wrap:anywhere}
+html.qsr-phone #quark-save-rename .qsr-title:after {content:'✎';position:absolute;right:0;top:2px;font-size:23px}
+html.qsr-phone #quark-save-rename .qsr-title strong {display:block;font:650 calc(var(--qsr-font) + 8px)/1.3 system-ui}
+html.qsr-phone #quark-save-rename .qsr-title small {display:block;color:#e6eeff;font:400 calc(var(--qsr-font) - 2px)/1.45 system-ui;margin-top:5px}
+html.qsr-phone #quark-save-rename .editing .qsr-title,html.qsr-phone #quark-save-rename .qsr-editor:not(.editing) input {display:none}
+html.qsr-phone #quark-save-rename-status {order:0;flex:none!important;padding:10px 17px;background:#f3f7ff;overflow-wrap:anywhere}
+html.qsr-phone #quark-save-rename-status[data-idle] {display:none}
+html.qsr-phone #quark-save-rename-status[data-ok] {background:#eaf9f3}
+html.qsr-phone #quark-save-rename .qsr-controls {justify-content:space-between;padding:7px 17px;background:#fff;color:#536580;border-bottom:1px solid #edf1f7}
+html.qsr-phone #quark-save-rename [role=switch] {display:flex;align-items:center;gap:8px}
+.qsr-controls i {border-radius:20px;width:38px;height:23px;padding:3px;display:flex;background:#a8b3c6}
+.qsr-controls i:after {content:'';border-radius:50%;width:17px;height:17px;background:#fff}
+.qsr-controls [aria-checked=true] i {background:#235cec;justify-content:flex-end}
+html.qsr-phone #quark-save-rename .qsr-login:not([hidden]) {display:block;background:white;color:#162945;padding:17px}
+.qsr-login strong {font-size:18px}.qsr-login p {font-size:15px;line-height:1.55;margin:6px 0 12px;color:#536580}
+.qsr-login div {display:flex;align-items:center;gap:18px}
+.qsr-login a {padding:12px 10px;border-radius:12px;text-decoration:none;background:#235cec;color:white!important;flex:1;text-align:center;font:600 16px system-ui}
+.qsr-phone .share-detail-content .share-operate {border-radius:0 0 23px 23px!important;padding:14px 16px 18px!important}
+.qsr-phone .share-detail-content .share-operate .share-save {background:#235cec!important;border-radius:15px!important}
+.qsr-phone .share-detail-content .share-operate .share-path {background:white!important;border:0!important;padding:0!important}
+.qsr-phone .share-detail-content .share-operate .share-download {border-radius:15px!important}
+.qsr-phone .share-detail-content .share-breadcrumb {padding:0 14px!important}
+html.qsr-phone body .share-detail-content {padding:14px 10px 24px!important}
+html.qsr-phone body .share-detail-content .share-content {margin:0 auto!important;max-width:560px!important}
+html.qsr-phone #quark-save-rename .qsr-head button.qsr-size {color:#fff!important}
+html.qsr-phone .share-detail-content .share-info-wrap:has(#quark-save-rename) {border-radius:23px 23px 0 0}
+html.qsr-phone body .share-detail-content:has(#quark-save-rename) {padding:14px 10px 24px!important;box-sizing:border-box!important}
+html.qsr-phone body .share-detail-content .share-content:has(#quark-save-rename) {margin:0 auto!important;max-width:560px!important}
 `;
       document.head.append(style);
     }
@@ -474,8 +686,10 @@ html.qsr-phone body [class*="DetailLayout--share-detail-container--"] [class*="D
       root.style.setProperty('--qsr-dialog-height',Math.max(180,height - 170) + 'px');
       root.style.setProperty('--qsr-font',mode === 'large' ? '21px' : '18px');
       root.classList.toggle('qsr-phone',mode !== 'original');
-      toggle.textContent = {original:'手机排版',phone:'加大字号',large:'原版排版'}[mode];
-      toggle.setAttribute('aria-label',toggle.textContent);
+      toggle.textContent = {original:'手机排版',phone:'Aa',large:'原版'}[mode];
+      toggle.title = {original:'手机排版',phone:'加大字号',large:'原版排版'}[mode];
+      toggle.setAttribute('aria-label',toggle.title);
+      if (mode !== 'original' && bar.isConnected) checkAccount(true);
     }
     toggle.onclick = e => {
       e.stopPropagation();
@@ -508,14 +722,18 @@ html.qsr-phone body [class*="DetailLayout--share-detail-container--"] [class*="D
     input.style.cssText = 'width:min(280px,70vw);padding:4px 8px;border:1px solid #cbd5e1;border-radius:5px;font:inherit;outline:none;height:32px;box-sizing:border-box';
 
     const status = document.createElement('span');
+    status.setAttribute("role","status");
     status.id = `${SCRIPT_ID}-status`;
     status.style.cssText = 'color:#64748b;font-size:12px;white-space:nowrap';
 
     status.textContent = lastStatus;
+    if (desktopPage() && lastStatus.includes('等待网页转存')) status.textContent = '电脑版 · 保存后自动改名';
+    if (lastStatus.includes('✓ 已重命名')) status.textContent = lastStatus.slice(lastStatus.indexOf('✓'));
     status.style.color = lastColor;
     status.style.whiteSpace = 'normal';
     bar.appendChild(input);
     bar.appendChild(status);
+    if (lastStatus.includes('等待网页转存')) status.dataset.idle = '1';
     setupPhoneView(bar);
     return bar;
   }
@@ -524,7 +742,34 @@ html.qsr-phone body [class*="DetailLayout--share-detail-container--"] [class*="D
    * 只往真正的分享信息区里插；插不进去就返回 false 交给重试。
    * 旧实现只要页面上出现任意 <button> 就注入，header 还没渲染时会掉进浮动兜底并永久停在那里。
    */
+  function mountMobile() {
+    if (!document.body) return false;
+    const old = document.getElementById(SCRIPT_ID);
+    if (old?.dataset.mobile) return true;
+    old?.remove();
+    document.documentElement.classList.remove('qsr-phone');
+    const bar = buildBar(lastName);
+    bar.dataset.mobile = '1';
+    bar.style.cssText = 'position:fixed;left:10px;right:10px;bottom:calc(12px + env(safe-area-inset-bottom,0px));margin:auto;max-width:480px;max-height:40vh;overflow:auto;box-sizing:border-box;z-index:2147483646;display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px;border:1px solid #ccd9ed;border-radius:15px;box-shadow:0 3px 22px #17255422;background:white;color:#152b49';
+    const input = bar.querySelector('input'), status = bar.querySelector('span');
+    input.style.cssText = 'flex:1;min-width:0;height:44px;font:17px system-ui;color:#172554;background:white;padding:6px;border-radius:8px;border:1px solid #b9cbe5;box-sizing:border-box';
+    status.style.cssText = 'order:3;width:100%;white-space:normal;overflow-wrap:anywhere;font:15px/1.45 system-ui;color:#954800';
+    if (lastStatus.includes('等待网页转存')) status.textContent = 'v1.0.8 · 移动版只能转存。要自动改名，请先在浏览器切换电脑版。';
+    const fold = document.createElement('button');
+    fold.type = 'button';
+    fold.style.cssText = 'font:600 15px system-ui;background:#edf4ff;color:#154599;border:0;border-radius:9px;padding:9px';
+    fold.textContent = '收起';
+    fold.onclick = () => {
+      input.hidden = status.hidden = !input.hidden;
+      fold.textContent = input.hidden ? '改名设置' : '收起';
+      bar.style.left = input.hidden ? 'auto' : '10px';
+    };
+    bar.append(fold);
+    document.body.append(bar);
+    return true;
+  }
   function injectUI() {
+    if (mobilePage()) return mountMobile();
     const target = document.querySelector('.share-info-wrap, [class*="share-info-wrap"]');
     const existing = document.getElementById(SCRIPT_ID);
     if (existing) {
@@ -550,17 +795,26 @@ html.qsr-phone body [class*="DetailLayout--share-detail-container--"] [class*="D
 
   function injectFloatingBar() {
     if (document.getElementById(SCRIPT_ID)) return;
+    if (desktopPage() && !document.querySelector('.share-detail-content')) return;
     const bar = buildBar(cleanMovieName(getSourceTitle()));
     bar.style.cssText += ';position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:2147483647;background:rgba(255,255,255,.96);border:1px solid #e2e8f0;border-radius:8px;padding:6px 10px;box-shadow:0 4px 16px rgba(15,23,42,.15)';
     (document.body || document.documentElement).appendChild(bar);
   }
 
   function setStatus(text, color = '#64748b') {
-    text = 'v1.0.7 · ' + routeLabel + text;
+    text = 'v1.0.8 · ' + routeLabel + text;
     lastStatus = text;
     lastColor = color;
     const el = document.getElementById(`${SCRIPT_ID}-status`);
-    if (el) { el.textContent = text; el.style.color = color; }
+    if (el) {
+      delete el.dataset.idle;
+      const success = text.includes('✓ 已重命名');
+      el.toggleAttribute('data-ok',success);
+      el.title = text;
+      el.textContent = success ? text.slice(text.indexOf('✓')) : text;
+      el.style.color = color;
+      if (el.hidden && el.parentElement.dataset.mobile) el.parentElement.querySelector('button')?.click();
+    }
   }
 
   // ── API hook ─────────────────────────────────────────────────────────────────
@@ -587,6 +841,7 @@ html.qsr-phone body [class*="DetailLayout--share-detail-container--"] [class*="D
       return;
     }
     if (!data?.task_id) {
+      if (Number(body?.code) === 31001 || Number(body?.status) === 401 || /require login/i.test(body?.message)) showLoginState('out');
       setStatus(body?.message || '未取得转存任务编号', '#b91c1c');
       return;
     }
@@ -598,6 +853,7 @@ html.qsr-phone body [class*="DetailLayout--share-detail-container--"] [class*="D
     const mobile = isShareSave(url) && (url.hostname === 'drive-m.quark.cn' ||
       url.searchParams.get('fr') === 'h5' || !!mobileSession);
     routeLabel = url.hostname.split('.')[0] + (mobile ? '/H5' : '/PC') + ' · ';
+    if (mobile && document.body) mountMobile();
     const context = {
       api, mobile, sameSite,
       params: mobile ? 'pr=ucpro&fr=h5' : PARAMS,
@@ -681,6 +937,10 @@ html.qsr-phone body [class*="DetailLayout--share-detail-container--"] [class*="D
 
   async function onSaveTaskCreated(taskId, context) {
     const input = document.getElementById(`${SCRIPT_ID}-input`);
+    if (!autoRename && document.documentElement.classList.contains('qsr-phone')) {
+      setStatus('已提交转存，自动改名已关闭');
+      return;
+    }
     const rawName = (input?.value ?? lastName).trim();
     if (!rawName) { setStatus('未填写新名称，跳过重命名', '#64748b'); return; }
 
@@ -689,7 +949,7 @@ html.qsr-phone body [class*="DetailLayout--share-detail-container--"] [class*="D
       setStatus('名称清洗后为空，已跳过（请手动填写）', '#b91c1c');
       return;
     }
-    if (input && newName !== rawName) input.value = newName;
+    if (input && newName !== rawName) { input.value = newName; input.dispatchEvent(new Event('input')); }
 
     setStatus('保存中…', '#0f766e');
     const fids = await pollTask(taskId, context);
@@ -727,6 +987,7 @@ html.qsr-phone body [class*="DetailLayout--share-detail-container--"] [class*="D
       const data = body?.data;
       if (data?.task_id != null && String(data.task_id) !== id) return;
       if (Number(body?.code) === 31001 || Number(body?.status) === 401) {
+        if (!mobile) showLoginState('out');
         reason = '查询任务时未登录，请在当前浏览器登录夸克网盘';
         return;
       }
@@ -791,6 +1052,7 @@ html.qsr-phone body [class*="DetailLayout--share-detail-container--"] [class*="D
         const d = await res.json();
         if (mobile && /h5\s+forbidden/i.test(d.message || '')) return {ok:false,forbidden:true};
         if (res.status === 401 || Number(d.code) === 31001 || /require login/i.test(d.message)) {
+          if (!mobile) showLoginState('out');
           if (sameSite) return {ok:false, message:'pan 同域改名被拒绝（HTTP ' + res.status + '，代码 ' + (d.code ?? '未知') + '）', network:false};
           if (!mobile) return {ok:false, message:'电脑端未登录，请在同一浏览器打开 pan.quark.cn/list 登录', network:false};
           return { ok: false, message: headers['x-clouddrive-st']
@@ -851,7 +1113,8 @@ html.qsr-phone body [class*="DetailLayout--share-detail-container--"] [class*="D
     tick();
     let timer;
     new MutationObserver(() => {
-      if (timer || document.getElementById(SCRIPT_ID)?.style.position === '') return;
+      const bar = document.getElementById(SCRIPT_ID);
+      if (timer || bar?.dataset.mobile || (bar?.style.position === '' && !mobilePage())) return;
       timer = setTimeout(() => {
         timer = null;
         if (!injectUI()) injectFloatingBar();
