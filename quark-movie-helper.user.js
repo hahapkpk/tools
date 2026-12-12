@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         夸克链接预检与保存重命名（手机适配）
 // @namespace    local.codex
-// @version      1.0.2
+// @version      1.0.3
 // @description  电影页预检夸克链接，传递片名，在夸克分享页保存后重命名；含回收站面板。
 // @author       hahapkpk
 // @license      MIT
@@ -398,7 +398,11 @@ if (location.hostname === 'pan.quark.cn') {
     } catch (_) {}
   }
 
-  function observeResult(url, body) {
+  // 仅在本次转存所属的手机接口使用网页会话，禁止重定向和跨域转交。
+  function mobileSave(url) {
+    return url?.origin === 'https://drive-m.quark.cn' && url.pathname.endsWith('/sharepage/save');
+  }
+  function observeResult(url, body, mobileSession) {
     const data = body?.data;
     if (url.pathname.endsWith('/task')) {
       const id = url.searchParams.get('task_id');
@@ -413,24 +417,42 @@ if (location.hostname === 'pan.quark.cn') {
     if (seen.has(id)) return;
     seen.add(id);
     const api = url.hostname === 'pan.quark.cn' ? API : url.origin + '/1/clouddrive';
-    onSaveTaskCreated(id, api).catch(err => setStatus('改名失败：' + err.message, '#b91c1c'));
+    const mobile = mobileSave(url);
+    const context = {
+      api, mobile,
+      params: mobile ? 'pr=ucpro&fr=h5' : PARAMS,
+      headers: mobile && mobileSession ? { 'x-clouddrive-st': mobileSession } : {}
+    };
+    onSaveTaskCreated(id, context).catch(err => setStatus('改名失败：' + err.message, '#b91c1c'));
   }
 
   function hookSaveAPI() {
     const origOpen = pageWindow.XMLHttpRequest.prototype.open;
     const origSend = pageWindow.XMLHttpRequest.prototype.send;
 
-    pageWindow.XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+    const xhr = pageWindow.XMLHttpRequest.prototype;
+    const setHeader = xhr.setRequestHeader;
+    const saves = new WeakMap();
+    xhr.setRequestHeader = function (name, value) {
+      const result = setHeader.call(this, name, value);
+      if (saves.has(this) && String(name).toLowerCase() === 'x-clouddrive-st') saves.set(this, value);
+      return result;
+    };
+    xhr.open = function (method, url, ...rest) {
+      saves.delete(this);
+      if (mobileSave(endpoint(url))) saves.set(this, '');
       this._qsrUrl = url;
       return origOpen.call(this, method, url, ...rest);
     };
     pageWindow.XMLHttpRequest.prototype.send = function (body) {
       const url = endpoint(this._qsrUrl);
       if (url) {
-        this.addEventListener('load', function () {
+        const session = saves.get(this);
+        saves.delete(this);
+        this.addEventListener('loadend', function () {
           try {
             const d = this.responseType === 'json' ? this.response : JSON.parse(this.responseText);
-            observeResult(url, d);
+            observeResult(url, d, session);
           } catch (_) {
             if (url.pathname.endsWith('/save')) setStatus('无法读取保存响应', '#b91c1c');
           }
@@ -449,7 +471,11 @@ if (location.hostname === 'pan.quark.cn') {
         const p = fn.call(this, input, init);
         const target = endpoint(url);
         if (target) {
-          p.then(r => r.clone().json()).then(d => observeResult(target, d)).catch(() => {
+          let session;
+          if (mobileSave(target)) {
+            try { session = new Headers(init?.headers ?? input?.headers).get('x-clouddrive-st'); } catch (_) {}
+          }
+          p.then(r => r.clone().json()).then(d => observeResult(target, d, session)).catch(() => {
             if (target.pathname.endsWith('/save')) setStatus('未取得保存结果', '#b91c1c');
           });
         }
@@ -473,7 +499,7 @@ if (location.hostname === 'pan.quark.cn') {
 
   // ── After save: poll task → get fid → rename ─────────────────────────────────
 
-  async function onSaveTaskCreated(taskId, api) {
+  async function onSaveTaskCreated(taskId, context) {
     const input = document.getElementById(`${SCRIPT_ID}-input`);
     const rawName = (input?.value ?? lastName).trim();
     if (!rawName) { setStatus('未填写新名称，跳过重命名', '#64748b'); return; }
@@ -486,7 +512,7 @@ if (location.hostname === 'pan.quark.cn') {
     if (input && newName !== rawName) input.value = newName;
 
     setStatus('保存中…', '#0f766e');
-    const fids = await pollTask(taskId, api);
+    const fids = await pollTask(taskId, context);
 
 
     setStatus(`重命名中… (${fids.length})`, '#7c3aed');
@@ -496,7 +522,7 @@ if (location.hostname === 'pan.quark.cn') {
     let networkFail = false;
 
     for (const fid of fids) {
-      const r = await renameOne(fid, newName, api);
+      const r = await renameOne(fid, newName, context);
       if (r.ok) ok++;
       else { lastError = r.message || lastError; networkFail = networkFail || r.network; }
     }
@@ -505,7 +531,7 @@ if (location.hostname === 'pan.quark.cn') {
       setStatus(fids.length > 1 ? `✓ 已重命名 ${ok} 项` : '✓ 已重命名', '#047857');
     } else if (ok > 0) {
       setStatus(`部分成功 ${ok}/${fids.length}`, '#b45309');
-    } else if (networkFail) {
+    } else if (networkFail && !context.mobile) {
       // 直连被拦（跨域/网络）时，交给已打开的网盘列表页兜底
       CHANNEL.postMessage({ fids, name: newName });
       setStatus(`重命名请求失败；若已打开网盘列表页则已尝试转交：${lastError}`, '#b45309');
@@ -514,7 +540,7 @@ if (location.hostname === 'pan.quark.cn') {
     }
   }
 
-  async function pollTask(id, api) {
+  async function pollTask(id, {api, mobile, params, headers}) {
     // 优先复用网页自己的任务响应，只处理本页捕获的转存编号。
     let ids, failure, wake, missing = false, reason = '';
     const completed = new Promise(resolve => { wake = resolve; });
@@ -546,12 +572,12 @@ if (location.hostname === 'pan.quark.cn') {
     try {
       await Promise.race([completed, sleep(1600)]);
       for (let i = 0; !ids && !failure && Date.now() < deadline; i++) {
-        const base = i % 2 ? API : api;
+        const base = mobile ? api : (i % 2 ? API : api);
         const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
         let timer;
         try {
-          const query = fetch(base + '/task?' + PARAMS + '&task_id=' + encodeURIComponent(id) + '&retry_index=' + i,
-            { credentials: 'include', signal: ctrl?.signal, cache: 'no-store' }).then(async r => {
+          const query = fetch(base + '/task?' + params + '&task_id=' + encodeURIComponent(id) + '&retry_index=' + i,
+            { credentials: 'include', headers, redirect: 'error', signal: ctrl?.signal, cache: 'no-store' }).then(async r => {
               if (r.status === 401) return {status:401};
               if (!r.ok) throw new Error('HTTP ' + r.status);
               return r.json();
@@ -570,20 +596,26 @@ if (location.hostname === 'pan.quark.cn') {
     } finally { pending.delete(id); }
   }
 
-  async function renameOne(fid, name, api, attempts = 3) {
+  async function renameOne(fid, name, {api, mobile, params, headers}, attempts = 3) {
     let lastError = '';
     for (let i = 0; i < attempts; i++) {
       // 任务刚完成时文件可能还没落盘，第一次多等一会儿
       await sleep(i === 0 ? 1500 : 1200);
       try {
-        const res = await fetch(`${i === 0 ? api : API}/file/rename?${PARAMS}`, {
+        const res = await fetch(`${mobile || i === 0 ? api : API}/file/rename?${params}`, {
           method: 'POST',
           credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
+          redirect: 'error',
+          headers: { 'Content-Type': 'application/json', ...headers },
           body: JSON.stringify({ fid, file_name: name })
         });
         const d = await res.json();
-        if (i === 0 && api !== API && [401,403,404].includes(res.status)) continue;
+        if (mobile && (res.status === 401 || Number(d.code) === 31001 || /require login/i.test(d.message))) {
+          return { ok: false, message: headers['x-clouddrive-st']
+            ? '夸克未认可手机登录状态，请切换电脑模式登录后再试'
+            : '未取得手机网页登录状态，请重新打开分享页登录后再试', network: false };
+        }
+        if (!mobile && i === 0 && api !== API && [401,403,404].includes(res.status)) continue;
         if (Number(d.code) === 0 && d.code != null) return { ok: true };
         // 业务错误（重名、非法字符等）重试没有意义
         return { ok: false, message: d.message || `code ${d.code}`, network: false };
