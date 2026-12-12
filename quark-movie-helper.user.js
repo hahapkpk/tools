@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         夸克链接预检与保存重命名（手机适配）
 // @namespace    local.codex
-// @version      1.0.6
+// @version      1.0.7
 // @description  电影页预检夸克链接，传递片名，在夸克分享页保存后重命名；含回收站面板。
 // @author       hahapkpk
 // @license      MIT
@@ -394,7 +394,7 @@ if (location.hostname === 'pan.quark.cn') {
   const initialTitle = getSourceTitle();
   let lastName = cleanMovieName(initialTitle);
   let routeLabel = '';
-  let lastStatus = 'v1.0.6 · 等待网页转存';
+  let lastStatus = 'v1.0.7 · 等待网页转存';
   let lastColor = '#64748b';
   try { hookSaveAPI(); } catch (err) {
     setStatus('无法监听网页保存，请检查脚本权限', '#b91c1c');
@@ -412,6 +412,82 @@ if (location.hostname === 'pan.quark.cn') {
     const id = location.pathname.match(/\/s\/([A-Za-z0-9_-]+)/)?.[1];
     const saved = id && readValue('movie-title:' + id, null);
     return saved && Date.now() - saved.time < 86400000 ? saved.title : ''; 
+  }
+
+  // 只改桌面分享页的显示。保留站点的原生选择、登录、目录和保存流程。
+  function setupPhoneView(bar) {
+    if (!document.querySelector('.share-detail-content, [class*="ShareDetail--"], [class*="DetailLayout--share-detail-container--"],script[src*="cloud-drive-web/"][src*="share.js"]')) return;
+    const root = document.documentElement;
+    const key = 'qsr-display-v1';
+    const touch = navigator.maxTouchPoints > 0 || matchMedia('(pointer: coarse)').matches;
+    let mode = touch || window.innerWidth < 760 ? 'phone' : 'original';
+    try { mode = localStorage.getItem(key) || mode; } catch (_) {}
+    if (!['original','phone','large'].includes(mode)) mode = 'phone';
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.style.cssText = 'border:1px solid #b6cef9;border-radius:9px;background:#eff6ff;padding:6px 10px;color:#17469a;min-height:36px;font:600 15px/1.25 system-ui;white-space:nowrap;cursor:pointer';
+    bar.append(toggle);
+    if (!document.getElementById('qsr-phone-css')) {
+      const style = document.createElement('style');
+      style.id = 'qsr-phone-css';
+      style.textContent = `
+html.qsr-phone {zoom:var(--qsr-scale)!important; -webkit-text-size-adjust:100%;overflow:auto!important}
+html.qsr-phone body {min-width:0!important;width:100%!important;height:auto!important;overflow:auto!important;margin:0!important}
+.qsr-phone :is(#root,#app,[class*="DetailLayout--"],[class*="ShareDetail--"],[class*="CommonHeader--wrap"],[class*="CommonFooter--"],.share-detail-content,.share-content) {min-width:0!important;max-width:100%!important;box-sizing:border-box!important}
+html.qsr-phone body [class*="DetailLayout--share-detail-container--"] [class*="DetailLayout--header-wrap--"],
+.qsr-phone [class*="DetailLayout--header-wrap--"],.qsr-phone [class*="CommonHeader--wrap"] {position:relative!important;min-width:0!important;width:100%!important;overflow-x:auto!important;overflow-y:hidden!important}
+.qsr-phone :is([class*="DetailLayout--content--"],[class*="ShareDetail--content--"],[class*="ShareDetail--container--"],.share-detail-content,.share-detail-content .share-content) {width:100%!important;height:auto!important;margin:0!important;padding:0!important}
+.qsr-phone :is(.share-content-right,.share-right-side-content,.share-info-right-content .open-share) {display:none!important}
+.qsr-phone .share-detail-content .share-info-wrap {flex-wrap:wrap!important;gap:8px!important;padding:10px!important;min-width:0!important}
+.qsr-phone .share-info-wrap :is(.share-info,.info-detail,.info-title,.info-stat) {min-width:0!important;max-width:100%!important;flex-wrap:wrap!important}
+.qsr-phone .share-info-wrap .author-name {font-size:var(--qsr-font)!important;line-height:1.4!important;max-width:70vw!important}
+.qsr-phone #quark-save-rename {display:flex!important;flex:1 0 100%!important;min-width:0!important;max-width:100%!important;box-sizing:border-box;margin:0!important;padding:9px!important;gap:7px!important;background:#f3f7ff;border-radius:12px}
+.qsr-phone #quark-save-rename-input {flex:1 1 150px!important;width:0!important;min-width:120px!important;font-size:var(--qsr-font)!important;height:44px!important;border-radius:8px!important;color:#152b49;background:white}
+.qsr-phone #quark-save-rename-status {order:3;flex:1 0 100%;overflow-wrap:anywhere;font:500 14px/1.5 system-ui!important}
+.qsr-phone .share-detail-content :is(.file-list,.ant-table-wrapper,.ant-table-scroll,.list-file-share-height) {min-width:0!important;max-width:100%!important}
+.qsr-phone .share-detail-content .list-file-share-height {height:var(--qsr-list-height)!important}
+.qsr-phone .share-detail-content :is(.ant-table-body,.ant-table-header,.file-list-breadcrumb) {overflow-x:auto!important}
+.qsr-phone .share-detail-content :is(.filename,.filename-real,.filename-text,.item-tit,.bcrumb-filename,.td-file,.file-click-wrap,.share-path-wrap,.path-name,.ant-table-row td) {font-size:var(--qsr-font)!important;line-height:1.4!important}
+.qsr-phone .share-detail-content .ant-checkbox-inner {width:21px!important;height:21px!important}
+.qsr-phone .share-detail-content .ant-table-row td {height:50px!important}
+.qsr-phone .share-detail-content .share-operate {height:auto!important;padding:10px 12px calc(10px + env(safe-area-inset-bottom))!important}
+.qsr-phone .share-operate .operate-wrap {flex-flow:column wrap!important;align-items:stretch!important;gap:10px}
+.qsr-phone .share-operate :is(.share-path,.share-btns) {width:100%!important;max-width:100%!important;min-width:0!important;margin:0!important;box-sizing:border-box;gap:8px}
+.qsr-phone .share-operate .share-path {height:44px!important}
+.qsr-phone .share-operate :is(.share-save,.share-download) {height:48px!important;font-size:var(--qsr-font)!important;margin:0!important;border-radius:12px!important;justify-content:center}
+.qsr-phone .share-operate .share-save {flex:1!important;width:auto!important;min-width:0!important}
+.qsr-phone .share-operate :is(.share-save,.share-download) span {font-size:inherit!important}
+.qsr-phone .ant-modal {max-width:calc(100% - 16px)!important;top:12px!important;margin:0 auto!important}
+.qsr-phone .ant-modal-body {overflow:auto!important;max-height:var(--qsr-dialog-height)!important}
+.qsr-phone .ant-modal :is(.ant-btn,.ant-input,.ant-modal-title,.ant-tree-title) {font-size:17px!important;min-height:40px}
+`;
+      document.head.append(style);
+    }
+    function apply() {
+      const width = window.innerWidth;
+      const physical = screen.width || width;
+      const fit = touch && width > 720 ? Math.min(physical, 460) : width;
+      const scale = Math.max(1,Math.min(4,width / fit));
+      const height = window.innerHeight / scale;
+      root.style.setProperty('--qsr-scale',String(scale));
+      root.style.setProperty('--qsr-list-height',Math.max(220,Math.min(540,height - 410)) + 'px');
+      root.style.setProperty('--qsr-dialog-height',Math.max(180,height - 170) + 'px');
+      root.style.setProperty('--qsr-font',mode === 'large' ? '21px' : '18px');
+      root.classList.toggle('qsr-phone',mode !== 'original');
+      toggle.textContent = {original:'手机排版',phone:'加大字号',large:'原版排版'}[mode];
+      toggle.setAttribute('aria-label',toggle.textContent);
+    }
+    toggle.onclick = e => {
+      e.stopPropagation();
+      mode = {original:'phone',phone:'large',large:'original'}[mode];
+      try { localStorage.setItem(key,mode); } catch (_) {}
+      apply();
+    };
+    window.addEventListener('resize',function resize() {
+      if (!bar.isConnected) window.removeEventListener('resize',resize);
+      else apply();
+    });
+    apply();
   }
 
   function buildBar(value) {
@@ -440,6 +516,7 @@ if (location.hostname === 'pan.quark.cn') {
     status.style.whiteSpace = 'normal';
     bar.appendChild(input);
     bar.appendChild(status);
+    setupPhoneView(bar);
     return bar;
   }
 
@@ -448,9 +525,12 @@ if (location.hostname === 'pan.quark.cn') {
    * 旧实现只要页面上出现任意 <button> 就注入，header 还没渲染时会掉进浮动兜底并永久停在那里。
    */
   function injectUI() {
-    if (document.getElementById(SCRIPT_ID)) return true;
-
     const target = document.querySelector('.share-info-wrap, [class*="share-info-wrap"]');
+    const existing = document.getElementById(SCRIPT_ID);
+    if (existing) {
+      if (target && existing.style.position === 'fixed' && !target.contains(existing)) existing.remove();
+      else return true;
+    }
     if (!target) return false;
 
     const rawTitle = getSourceTitle();
@@ -476,7 +556,7 @@ if (location.hostname === 'pan.quark.cn') {
   }
 
   function setStatus(text, color = '#64748b') {
-    text = 'v1.0.6 · ' + routeLabel + text;
+    text = 'v1.0.7 · ' + routeLabel + text;
     lastStatus = text;
     lastColor = color;
     const el = document.getElementById(`${SCRIPT_ID}-status`);
@@ -771,7 +851,7 @@ if (location.hostname === 'pan.quark.cn') {
     tick();
     let timer;
     new MutationObserver(() => {
-      if (timer || document.getElementById(SCRIPT_ID)) return;
+      if (timer || document.getElementById(SCRIPT_ID)?.style.position === '') return;
       timer = setTimeout(() => {
         timer = null;
         if (!injectUI()) injectFloatingBar();
