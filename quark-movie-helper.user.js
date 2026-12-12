@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         夸克链接预检与保存重命名（手机适配）
 // @namespace    local.codex
-// @version      1.0.4
+// @version      1.0.5
 // @description  电影页预检夸克链接，传递片名，在夸克分享页保存后重命名；含回收站面板。
 // @author       hahapkpk
 // @license      MIT
@@ -300,7 +300,7 @@ if (location.hostname === 'pan.quark.cn') {
   const initialTitle = getSourceTitle();
   let lastName = cleanMovieName(initialTitle);
   let routeLabel = '';
-  let lastStatus = 'v1.0.4 · 等待网页转存';
+  let lastStatus = 'v1.0.5 · 等待网页转存';
   let lastColor = '#64748b';
   try { hookSaveAPI(); } catch (err) {
     setStatus('无法监听网页保存，请检查脚本权限', '#b91c1c');
@@ -382,7 +382,7 @@ if (location.hostname === 'pan.quark.cn') {
   }
 
   function setStatus(text, color = '#64748b') {
-    text = 'v1.0.4 · ' + routeLabel + text;
+    text = 'v1.0.5 · ' + routeLabel + text;
     lastStatus = text;
     lastColor = color;
     const el = document.getElementById(`${SCRIPT_ID}-status`);
@@ -402,7 +402,7 @@ if (location.hostname === 'pan.quark.cn') {
 
   // 仅在本次转存所属的手机接口使用网页会话，禁止重定向和跨域转交。
   function isShareSave(url) {
-    return !!url && ['drive-m.quark.cn', 'drive-h.quark.cn'].includes(url.hostname)
+    return !!url && ['drive-m.quark.cn', 'drive-h.quark.cn', 'pan.quark.cn'].includes(url.hostname)
       && url.pathname.endsWith('/sharepage/save');
   }
   function observeResult(url, body, mobileSession) {
@@ -419,12 +419,13 @@ if (location.hostname === 'pan.quark.cn') {
     const id = String(data.task_id);
     if (seen.has(id)) return;
     seen.add(id);
-    const api = url.hostname === 'pan.quark.cn' ? API : url.origin + '/1/clouddrive';
+    const sameSite = url.origin === location.origin;
+    const api = url.origin + '/1/clouddrive';
     const mobile = isShareSave(url) && (url.hostname === 'drive-m.quark.cn' ||
       url.searchParams.get('fr') === 'h5' || !!mobileSession);
     routeLabel = url.hostname.split('.')[0] + (mobile ? '/H5' : '/PC') + ' · ';
     const context = {
-      api, mobile,
+      api, mobile, sameSite,
       params: mobile ? 'pr=ucpro&fr=h5' : PARAMS,
       headers: mobile && mobileSession ? { 'x-clouddrive-st': mobileSession } : {}
     };
@@ -536,7 +537,7 @@ if (location.hostname === 'pan.quark.cn') {
       setStatus(fids.length > 1 ? `✓ 已重命名 ${ok} 项` : '✓ 已重命名', '#047857');
     } else if (ok > 0) {
       setStatus(`部分成功 ${ok}/${fids.length}`, '#b45309');
-    } else if (networkFail && !context.mobile) {
+    } else if (networkFail && !context.mobile && !context.sameSite) {
       // 直连被拦（跨域/网络）时，交给已打开的网盘列表页兜底
       CHANNEL.postMessage({ fids, name: newName });
       setStatus(`重命名请求失败；若已打开网盘列表页则已尝试转交：${lastError}`, '#b45309');
@@ -545,7 +546,7 @@ if (location.hostname === 'pan.quark.cn') {
     }
   }
 
-  async function pollTask(id, {api, mobile, params, headers}) {
+  async function pollTask(id, {api, mobile, sameSite, params, headers}) {
     // 优先复用网页自己的任务响应，只处理本页捕获的转存编号。
     let ids, failure, wake, missing = false, reason = '';
     const completed = new Promise(resolve => { wake = resolve; });
@@ -577,7 +578,7 @@ if (location.hostname === 'pan.quark.cn') {
     try {
       await Promise.race([completed, sleep(1600)]);
       for (let i = 0; !ids && !failure && Date.now() < deadline; i++) {
-        const base = mobile ? api : (i % 2 ? API : api);
+        const base = (sameSite || mobile) ? api : (i % 2 ? API : api);
         const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
         let timer;
         try {
@@ -601,7 +602,7 @@ if (location.hostname === 'pan.quark.cn') {
     } finally { pending.delete(id); }
   }
 
-  async function renameOne(fid, name, {api, mobile, params, headers}, attempts = 3) {
+  async function renameOne(fid, name, {api, mobile, sameSite, params, headers}, attempts = 3) {
     let lastError = '';
     for (let i = 0; i < attempts; i++) {
       // 任务刚完成时文件可能还没落盘，第一次多等一会儿
@@ -617,6 +618,7 @@ if (location.hostname === 'pan.quark.cn') {
         });
         const d = await res.json();
         if (res.status === 401 || Number(d.code) === 31001 || /require login/i.test(d.message)) {
+          if (sameSite) return {ok:false, message:'pan 同域改名被拒绝（HTTP ' + res.status + '，代码 ' + (d.code ?? '未知') + '）', network:false};
           if (!mobile) return {ok:false, message:'电脑端未登录，请在同一浏览器打开 pan.quark.cn/list 登录', network:false};
           return { ok: false, message: headers['x-clouddrive-st']
             ? '夸克未认可手机登录状态，请切换电脑模式登录后再试'
