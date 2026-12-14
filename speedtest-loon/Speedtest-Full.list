@@ -1,0 +1,36 @@
+# NAME: Speedtest Full - Loon
+# VERSION: 1.0.0
+# UPDATED: 2026-12-14
+# TOTAL: 12
+# 用途：代理节点出口测速。订阅时指定 Speedtest 策略，手动选择固定代理节点。
+# 参考：https://github.com/blackmatrix7/ios_rule_script/blob/master/rule/Loon/Speedtest/Speedtest.list
+# 语法：https://nsloon.app/docs/Rule/
+# 补充依据：Speedtest 中国版 HAR 中出现的专用故障检测域名。
+# 规则不含策略名称，由 Remote Rule 的 policy 指定。
+
+# Ookla / Speedtest
+DOMAIN-SUFFIX,speedtest.net
+DOMAIN-SUFFIX,ooklaserver.net
+DOMAIN-SUFFIX,speedtestcustom.com
+DOMAIN-SUFFIX,speedtest.co
+DOMAIN-SUFFIX,ookla.com
+
+# Ookla Downdetector
+DOMAIN-SUFFIX,downdetectorapi.com
+DOMAIN-SUFFIX,downdetector.com
+
+# 其他常用测速
+DOMAIN-SUFFIX,fast.com
+DOMAIN-SUFFIX,speed.cloudflare.com
+DOMAIN-SUFFIX,speed.dler.io
+
+# 自定义测速服务器域名及 HTTP 客户端（包括 SpeedTest4China）
+DOMAIN-KEYWORD,speedtest
+USER-AGENT,SpeedTest*
+
+# 共享统计、隐私管理服务不按域名整体分流：由 SpeedTest UA 命中（若可见且无更高优先级规则）。
+# 公共 DNS、Google、Firebase、共享 CDN IP 不强制代理。
+# Ookla 的实际测速主机可使用任意运营商域名、裸 IP 与 TCP/UDP 8080/5060；
+# 因此本规则不能保证覆盖所有动态测速服务器。不要全局匹配这些端口，避免其他应用误分流。
+# 如请求记录显示测速主机未命中，补充该服务器的精确域名或已核实的 IP。
+# 严格代理测速可临时切换全局代理模式并固定同一海外测速服务器，结束后恢复规则模式。
