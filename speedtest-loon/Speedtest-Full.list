@@ -1,7 +1,7 @@
 # NAME: Speedtest Full - Loon
-# VERSION: 1.0.0
+# VERSION: 1.1.0
 # UPDATED: 2026-12-14
-# TOTAL: 12
+# TOTAL: 18
 # 用途：代理节点出口测速。订阅时指定 Speedtest 策略，手动选择固定代理节点。
 # 参考：https://github.com/blackmatrix7/ios_rule_script/blob/master/rule/Loon/Speedtest/Speedtest.list
 # 语法：https://nsloon.app/docs/Rule/
@@ -28,7 +28,17 @@ DOMAIN-SUFFIX,speed.dler.io
 DOMAIN-KEYWORD,speedtest
 USER-AGENT,SpeedTest*
 
-# 共享统计、隐私管理服务不按域名整体分流：由 SpeedTest UA 命中（若可见且无更高优先级规则）。
+# 2026-12-14 用户测速记录：FINAL 命中的日本测速服务器（全部按订阅策略代理）
+DOMAIN,jp-nperf.verizon.net
+DOMAIN,ookla.mbspeed.net
+DOMAIN,speed.open.ad.jp
+DOMAIN,tyo.st.spacecore.pro
+
+# 用户测速记录：隐私管理辅助服务（精确域名；可能同时影响其他 App）
+DOMAIN,cdn.cookielaw.org
+DOMAIN,mobile-data.onetrust.io
+
+# 其他共享统计服务不按域名整体分流：由 SpeedTest UA 命中（若可见且无更高优先级规则）。
 # 公共 DNS、Google、Firebase、共享 CDN IP 不强制代理。
 # Ookla 的实际测速主机可使用任意运营商域名、裸 IP 与 TCP/UDP 8080/5060；
 # 因此本规则不能保证覆盖所有动态测速服务器。不要全局匹配这些端口，避免其他应用误分流。
