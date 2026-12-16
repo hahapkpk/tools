@@ -6,7 +6,7 @@
 
 在 Loon → 配置 → 插件 → 添加插件，填入以下任一地址：
 
-- jsDelivr 固定版本（推荐，避免 CDN 缓存）：`https://cdn.jsdelivr.net/gh/hahapkpk/tools@5540f17/cmcc-checkin/cmcc-checkin.plugin`
+- jsDelivr 固定版本（推荐，避免 CDN 缓存）：`https://cdn.jsdelivr.net/gh/hahapkpk/tools@dfc4e3d/cmcc-checkin/cmcc-checkin.plugin`
 - jsDelivr：`https://cdn.jsdelivr.net/gh/hahapkpk/tools@main/cmcc-checkin/cmcc-checkin.plugin`
 - GitHub raw：`https://raw.githubusercontent.com/hahapkpk/tools/main/cmcc-checkin/cmcc-checkin.plugin`
 
@@ -79,7 +79,7 @@
 
 这是另一个独立活动，和上面的每日签到插件分开安装、互不影响。
 
-- 安装地址：`https://cdn.jsdelivr.net/gh/hahapkpk/tools@5540f17/cmcc-checkin/cmcc-wedrecharge.plugin`
+- 安装地址：`https://cdn.jsdelivr.net/gh/hahapkpk/tools@dfc4e3d/cmcc-checkin/cmcc-wedrecharge.plugin`
 - 默认 `06:00-11:30` 每 30 分钟重试一次，复用主插件保存的 `jwtToken`、`token`、`yx`、`userCheckId`；成功后在 `cmcc_wed_signed_date` 记录当天日期，后续重试直接跳过。
 - 登录态失效、`GWT_LIMITED`、`[FL]`、活动太火爆等中间失败只写日志，下一轮继续重试；11:30 仍未成功才发一次失败通知。
 - `querySignActInfo` 返回 `isTodaySign=0` 且 `rdStatus=4` 时视为今日已打卡，只发一条“今日已签到”，不再补打卡或领奖。
