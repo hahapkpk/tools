@@ -1,7 +1,7 @@
 {
-  "updated_at_utc": "2026-12-15T13:59:16+00:00",
-  "channel_count": 31,
-  "stream_count": 38,
+  "updated_at_utc": "2026-12-16T21:07:07+00:00",
+  "channel_count": 32,
+  "stream_count": 39,
   "priority_channels": {
     "CCTV-1": {
       "verified": 0,
@@ -12,8 +12,8 @@
       "unverified_fallback": 4
     },
     "CCTV-2": {
-      "verified": 1,
-      "unverified_fallback": 0
+      "verified": 0,
+      "unverified_fallback": 1
     },
     "CCTV-3": {
       "verified": 0,
@@ -97,7 +97,7 @@
     },
     "广东卫视": {
       "verified": 0,
-      "unverified_fallback": 0
+      "unverified_fallback": 1
     },
     "山东卫视": {
       "verified": 0,
@@ -133,19 +133,20 @@
     }
   },
   "verification": {
-    "verified_entries": 4,
-    "unverified_fallback_entries": 34,
-    "rejected_candidates": 212,
-    "candidate_urls": 216,
+    "verified_entries": 3,
+    "unverified_fallback_entries": 36,
+    "rejected_candidates": 233,
+    "candidate_urls": 236,
     "rejected_reasons": {
-      "fetch_error": 94,
-      "slow": 61,
-      "segment_failed": 44,
-      "short_sample": 6,
-      "not_live": 2,
+      "fetch_error": 105,
+      "slow": 62,
+      "segment_failed": 50,
+      "timeout": 5,
+      "short_sample": 5,
       "http_404": 2,
+      "not_live": 1,
       "http_502": 1,
-      "http_521": 1,
+      "http_500": 1,
       "http_403": 1
     },
     "min_speed_kib_s": 280,
@@ -155,17 +156,17 @@
   "sources": [
     {
       "source": "OrangeWay520",
-      "downloaded": 418,
+      "downloaded": 416,
       "status": "ok"
     },
     {
       "source": "Lightconer",
-      "downloaded": 481,
+      "downloaded": 492,
       "status": "ok"
     },
     {
       "source": "Chaniug",
-      "downloaded": 174,
+      "downloaded": 190,
       "status": "ok"
     },
     {
