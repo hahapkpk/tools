@@ -46,6 +46,10 @@ var KEY_REFRESH_COOKIE = "cmcc_refresh_cookie";
 var KEY_SIGNED_DATE = "cmcc_checkin_date";
 var KEY_CLAIM_DATE = "cmcc_claim_date";
 var KEY_FAIL_NOTIFY = "cmcc_checkin_fail_notify";
+var KEY_ATTEMPT_DATE = "cmcc_attempt_date";
+var KEY_ATTEMPT_COUNT = "cmcc_attempt_count";
+var KEY_SIGNED_NOTIFY_DATE = "cmcc_signed_notify_date";
+var MAX_RETRIES = 12;
 
 var finished = false;
 
@@ -60,6 +64,7 @@ function finish() {
 }
 
 function notify(title, subtitle, body) {
+  if (finished) return;
   try {
     $notification.post(title, subtitle, body);
   } catch (error) {
@@ -67,29 +72,77 @@ function notify(title, subtitle, body) {
   }
 }
 
-function fail(step, reason, detail) {
+function failureMessage(step, reason, detail) {
   var message = step + "：" + reason;
   if (detail) message += "\n" + String(detail).slice(0, 300);
-  log("FAIL " + message);
-  var now = Date.now();
-  var last = Number(readStore(KEY_FAIL_NOTIFY) || 0);
-  if (!last || now - last > 2 * 60 * 60 * 1000) {
-    writeStore(KEY_FAIL_NOTIFY, String(now));
-    notify(
-      "中国移动签到失败",
-      step,
-      message +
-        "\n登录态可能已失效：打开一次中国移动 App，脚本会在早间重试窗口自动补签。"
-    );
-  } else {
-    log("failure notification throttled");
+  return message;
+}
+
+function isFinalRetry() {
+  if (Number(readStore(KEY_ATTEMPT_COUNT) || 0) >= MAX_RETRIES) {
+    return true;
   }
+  var now = new Date();
+  var minutes = now.getHours() * 60 + now.getMinutes();
+  return minutes >= 11 * 60 + 30 || minutes < 6 * 60;
+}
+
+function beginAttempt(date) {
+  var count =
+    readStore(KEY_ATTEMPT_DATE) === date
+      ? Number(readStore(KEY_ATTEMPT_COUNT) || 0)
+      : 0;
+  count += 1;
+  writeStore(KEY_ATTEMPT_DATE, date);
+  writeStore(KEY_ATTEMPT_COUNT, String(count));
+  log("retry attempt " + count + "/" + MAX_RETRIES);
+}
+
+function failNow(step, reason, detail, subtitle) {
+  var message = failureMessage(step, reason, detail);
+  log("FINAL FAIL " + message);
+  if (readStore(KEY_FAIL_NOTIFY) === today()) {
+    log("failure notification already sent today");
+    return finish();
+  }
+  writeStore(KEY_FAIL_NOTIFY, today());
+  notify(
+    "中国移动签到失败",
+    subtitle || "重试已结束",
+    message +
+      "\n打开一次中国移动 App 刷新登录态后，明天会自动重试。"
+  );
   finish();
+}
+
+function fail(step, reason, detail) {
+  var message = failureMessage(step, reason, detail);
+  if (!isFinalRetry()) {
+    log(
+      "RETRY " +
+        message +
+        "（本次不通知，等待下一次定时重试）"
+    );
+    finish();
+    return;
+  }
+  failNow(step, reason, detail);
+}
+
+function notifySigned(date, subtitle, lines) {
+  if (readStore(KEY_SIGNED_NOTIFY_DATE) === date) {
+    log("signed notification already sent today");
+    return;
+  }
+  writeStore(KEY_SIGNED_NOTIFY_DATE, date);
+  writeStore(KEY_FAIL_NOTIFY, "");
+  notify("中国移动签到", subtitle, lines.join("\n"));
 }
 
 function markSigned(date) {
   writeStore(KEY_SIGNED_DATE, date);
   writeStore(KEY_FAIL_NOTIFY, "");
+  writeStore(KEY_ATTEMPT_COUNT, "0");
 }
 
 function markClaimed(date) {
@@ -97,22 +150,8 @@ function markClaimed(date) {
 }
 
 function claimFail(step, reason, detail) {
-  var message = step + "：" + reason;
-  if (detail) message += "\n" + String(detail).slice(0, 300);
-  log("CLAIM FAIL " + message);
-  var now = Date.now();
-  var last = Number(readStore(KEY_FAIL_NOTIFY) || 0);
-  if (!last || now - last > 2 * 60 * 60 * 1000) {
-    writeStore(KEY_FAIL_NOTIFY, String(now));
-    notify(
-      "中国移动领奖失败",
-      step,
-      message +
-        "\n打开一次中国移动 App 刷新登录态后，脚本会在 06:00-11:30 的重试窗口自动补领。"
-    );
-  } else {
-    log("claim failure notification throttled");
-  }
+  var message = failureMessage(step, reason, detail);
+  log("CLAIM SKIP " + message);
   finish();
 }
 
@@ -813,6 +852,30 @@ function classify(text, httpStatus) {
   return "failure";
 }
 
+function signSummary(text) {
+  var json = parseJsonObject(text);
+  if (!json) return "";
+  var status = toText(json.status);
+  var msg = toText(json.msg);
+  if (
+    status === "PRIZE_NO_CONFIG" ||
+    /未配置对应奖品/.test(msg)
+  ) {
+    return "签到成功但未配置奖品";
+  }
+  if (/HAVE_MARKED|今日已签到|无法再次签到/.test(text)) {
+    return "今日已签到";
+  }
+  if (
+    status === "SUCCESS" ||
+    json.success === true ||
+    /签到成功/.test(msg)
+  ) {
+    return "签到成功";
+  }
+  return "";
+}
+
 function markHeaders(settings) {
   return {
     "Content-Type": "application/json;charset=UTF-8",
@@ -1007,7 +1070,7 @@ function queryMarkStatus(settings, callback) {
     function (error, response, data) {
       if (error) {
         log("markstatus error: " + error);
-        callback(null, String(error));
+        callback(null, String(error), "");
         return;
       }
       var status = response ? Number(response.status) : 0;
@@ -1028,12 +1091,78 @@ function queryMarkStatus(settings, callback) {
         var reason = json
           ? toText(json.msg || json.code || "HTTP " + status)
           : "HTTP " + status;
-        callback(null, reason);
+        callback(null, reason, json ? toText(json.code) : "");
         return;
       }
-      callback(json.data, "");
+      callback(json.data, "", "SUCCESS");
     }
   );
+}
+
+function refreshClaimLogin(settings, date, callback) {
+  step0(settings, function () {
+    step1(
+      settings,
+      date,
+      function (nextSettings, nextDate, pageUrl) {
+        step3(
+          nextSettings,
+          nextDate,
+          pageUrl,
+          function () {
+            callback(true);
+          },
+          function (step, reason) {
+            log(
+              "claim relogin failed at " +
+                step +
+                "：" +
+                reason
+            );
+            callback(false);
+          }
+        );
+      },
+      function (step, reason) {
+        log(
+          "claim relogin failed at " + step + "：" + reason
+        );
+        callback(false);
+      }
+    );
+  });
+}
+
+function queryMarkStatusWithLogin(
+  settings,
+  date,
+  callback,
+  refreshed
+) {
+  queryMarkStatus(settings, function (data, reason, code) {
+    if (data) {
+      callback(data, "", code);
+      return;
+    }
+    if (!refreshed && code === "GOTO_LOGIN") {
+      log("markstatus GOTO_LOGIN，刷新登录后重试");
+      refreshClaimLogin(settings, date, function (ok) {
+        if (!ok) {
+          log("markstatus 登录刷新失败，跳过本次领奖");
+          callback(null, "login-refresh-failed", code);
+          return;
+        }
+        queryMarkStatusWithLogin(
+          settings,
+          date,
+          callback,
+          true
+        );
+      });
+      return;
+    }
+    callback(null, reason, code);
+  });
 }
 
 function finishAwards(settings, date, data, signText, subtitle) {
@@ -1054,8 +1183,11 @@ function finishAwards(settings, date, data, signText, subtitle) {
     } else {
       lines.push("今日无额外可领奖励");
     }
-    if (signText) lines.push(signText.slice(0, 200));
-    notify("中国移动签到", subtitle, lines.join("\n"));
+    var summary = signSummary(signText) || signText;
+    if (summary && summary !== subtitle) {
+      lines.push(summary.slice(0, 200));
+    }
+    notifySigned(date, subtitle, lines);
     finish();
   }
 
@@ -1065,7 +1197,7 @@ function finishAwards(settings, date, data, signText, subtitle) {
         done(results);
         return;
       }
-      queryMarkStatus(settings, function (statusData) {
+      queryMarkStatusWithLogin(settings, date, function (statusData) {
         if (!statusData) {
           done([]);
           return;
@@ -1075,7 +1207,7 @@ function finishAwards(settings, date, data, signText, subtitle) {
     });
     return;
   }
-  queryMarkStatus(settings, function (statusData) {
+  queryMarkStatusWithLogin(settings, date, function (statusData) {
     if (!statusData) {
       done([]);
       return;
@@ -1085,12 +1217,13 @@ function finishAwards(settings, date, data, signText, subtitle) {
 }
 
 function claimStatus(settings, date) {
-  queryMarkStatus(settings, function (data, reason) {
+  queryMarkStatusWithLogin(settings, date, function (data, reason) {
     if (!data) {
-      claimFail(
-        "领取接口",
-        reason || "markstatus 未返回有效数据"
+      log(
+        "claim skipped: " +
+          (reason || "markstatus 未返回有效数据")
       );
+      finish();
       return;
     }
     claimAwards(settings, data, function (results) {
@@ -1099,15 +1232,13 @@ function claimStatus(settings, date) {
         if (!results[i].ok) allOk = false;
       }
       if (allOk) markClaimed(date);
+      var lines = [date];
       if (results.length) {
-        notify(
-          "中国移动签到",
-          "奖励领取",
-          date + "\n" + claimSummary(results)
-        );
+        lines.push(claimSummary(results));
       } else {
-        log("今日无额外可领奖励");
+        lines.push("今日无额外可领奖励");
       }
+      notifySigned(date, "今日已签到", lines);
       finish();
     });
   });
@@ -1151,19 +1282,30 @@ function step4(settings, date) {
       var text = bodyText(data);
       var result = classify(text, status);
       log("result " + result + " " + text.slice(0, 300));
-      if (result === "already") {
-        finishAwards(settings, date, parseJsonObject(text), text, "今日已签到");
+      if (
+        result === "already" ||
+        (result === "success" &&
+          readStore(KEY_SIGNED_DATE) === date)
+      ) {
+        finishAwards(
+          settings,
+          date,
+          parseJsonObject(text),
+          text,
+          "今日已签到"
+        );
       } else if (result === "success") {
-        finishAwards(settings, date, parseJsonObject(text), text, "签到成功");
+        finishAwards(
+          settings,
+          date,
+          parseJsonObject(text),
+          text,
+          "签到成功"
+        );
       } else if (result === "failure") {
         fail("签到", "接口返回失败", text);
       } else {
-        notify(
-          "中国移动签到",
-          "结果未知",
-          date + "\n" + text.slice(0, 300)
-        );
-        finish();
+        fail("签到", "结果未知", text);
       }
     }
   );
@@ -1193,19 +1335,22 @@ function main() {
     return claimOnly(settings, date);
   }
   if (!settings.jwtToken && !settings.token) {
-    return fail(
+    return failNow(
       "配置",
       "缺少 jwtToken/token，请填写参数或先打开中国移动 App 抓取会话",
-      settingsStatus(settings)
+      settingsStatus(settings),
+      "配置缺失"
     );
   }
   if (!settings.yx || !settings.userCheckId) {
-    return fail(
+    return failNow(
       "配置",
       "缺少 yx/userCheckId，请退出中国移动 App 重新登录抓取，或在插件参数中填写",
-      settingsStatus(settings)
+      settingsStatus(settings),
+      "配置缺失"
     );
   }
+  beginAttempt(date);
   log(
     "date " +
       date +

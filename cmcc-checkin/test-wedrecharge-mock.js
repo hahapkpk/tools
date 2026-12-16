@@ -11,14 +11,31 @@ function assert(condition, message) {
   if (!condition) throw new Error("ASSERT FAILED: " + message);
 }
 
-function todayKey() {
-  const now = new Date();
+function todayKey(now) {
+  now = now || new Date();
   const pad = (value) => String(value).padStart(2, "0");
   return (
     String(now.getFullYear()) +
     pad(now.getMonth() + 1) +
     pad(now.getDate())
   );
+}
+
+function fixedDate(iso) {
+  const RealDate = Date;
+  return class extends RealDate {
+    constructor(...args) {
+      if (args.length) {
+        super(...args);
+      } else {
+        super(iso);
+      }
+    }
+
+    static now() {
+      return new RealDate(iso).getTime();
+    }
+  };
 }
 
 function run(options) {
@@ -123,6 +140,19 @@ function run(options) {
     }
     if (url.indexOf("/querySignActInfo") >= 0) {
       queryCount += 1;
+      if (options.limited) {
+        return [
+          null,
+          { status: 200, headers: {} },
+          JSON.stringify({
+            code: "GWT_LIMITED",
+            msg: "[FL]当前活动太火爆了，请稍后重试吧~",
+            status: "GWT_LIMITED",
+            success: false,
+            data: null,
+          }),
+        ];
+      }
       const signed = options.signedFirst
         ? queryCount > 1
         : options.signed !== false;
@@ -130,6 +160,9 @@ function run(options) {
         isTodaySign: signed ? "1" : "0",
         signTimes: signed ? "2" : "1",
       };
+      if (!signed && options.rdStatus !== undefined) {
+        data.rdStatus = options.rdStatus;
+      }
       if (!signed && options.clockTask) {
         data.taskList = [
           {
@@ -198,7 +231,7 @@ function run(options) {
     },
     console: { log() {} },
     setTimeout,
-    Date,
+    Date: options.now ? fixedDate(options.now) : Date,
     Math,
     JSON,
     String,
@@ -284,12 +317,65 @@ function runSuccessTest() {
 }
 
 function runNotSignedTest() {
-  const result = run({ signed: false });
+  const result = run({
+    signed: false,
+    now: "2026-12-16T09:00:00+08:00",
+  });
+  assert(
+    result.notifications.length === 0,
+    "not-signed before the retry window ends must stay silent"
+  );
+  assert(result.doneCount === 1, "deferred retry should finish once");
+}
+
+function runFinalFailureTest() {
+  const result = run({
+    signed: false,
+    now: "2026-12-16T11:30:00+08:00",
+  });
   assert(
     result.notifications.length === 1 &&
-      result.notifications[0].subtitle === "查询打卡状态",
-    "should report failure when isTodaySign is not 1"
+      result.notifications[0].subtitle === "重试已结束",
+    "final retry failure should send one summary notification"
   );
+}
+
+function runRdStatus4Test() {
+  const now = "2026-12-16T09:00:00+08:00";
+  const result = run({
+    signed: false,
+    rdStatus: "4",
+    now,
+  });
+  const signTasks = result.requests.filter(
+    (item) => item.url.indexOf("/signFinishTask") >= 0
+  );
+  assert(
+    result.notifications.length === 1 &&
+      result.notifications[0].subtitle === "今日已签到",
+    "rdStatus=4 should be treated as already signed today"
+  );
+  assert(
+    signTasks.length === 1,
+    "rdStatus=4 must not trigger an extra fallback sign task"
+  );
+  assert(
+    result.store.cmcc_wed_signed_date ===
+      todayKey(new Date(now)),
+    "rdStatus=4 should persist today's signed date"
+  );
+}
+
+function runLimitedRetryTest() {
+  const result = run({
+    limited: true,
+    now: "2026-12-16T09:00:00+08:00",
+  });
+  assert(
+    result.notifications.length === 0,
+    "GWT_LIMITED should be retried without an intermediate notification"
+  );
+  assert(result.doneCount === 1, "limited retry should finish once");
 }
 
 function runArgumentTest() {
@@ -359,8 +445,11 @@ function runSkipSignedTest() {
 
 runSuccessTest();
 runNotSignedTest();
+runFinalFailureTest();
+runRdStatus4Test();
+runLimitedRetryTest();
 runArgumentTest();
 runClockFallbackTest();
 runSkipSignedTest();
 
-console.log("wedrecharge mock tests passed: 5 scenarios");
+console.log("wedrecharge mock tests passed: 8 scenarios");

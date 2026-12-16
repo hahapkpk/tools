@@ -42,6 +42,10 @@ var KEY_REFRESH_XQEN = "cmcc_refresh_xqen";
 var KEY_REFRESH_UA = "cmcc_refresh_ua";
 var KEY_SIGNED_DATE = "cmcc_wed_signed_date";
 var KEY_FAIL_NOTIFY = "cmcc_wed_fail_notify";
+var KEY_ATTEMPT_DATE = "cmcc_wed_attempt_date";
+var KEY_ATTEMPT_COUNT = "cmcc_wed_attempt_count";
+var KEY_SIGNED_NOTIFY_DATE = "cmcc_wed_signed_notify_date";
+var MAX_RETRIES = 12;
 
 var finished = false;
 
@@ -56,6 +60,7 @@ function finish() {
 }
 
 function notify(title, subtitle, body) {
+  if (finished) return;
   try {
     $notification.post(title, subtitle, body);
   } catch (error) {
@@ -63,24 +68,83 @@ function notify(title, subtitle, body) {
   }
 }
 
-function fail(step, reason, detail) {
+function failureMessage(step, reason, detail) {
   var message = step + "：" + reason;
   if (detail) message += "\n" + String(detail).slice(0, 300);
-  log("FAIL " + message);
-  var now = Date.now();
-  var last = Number(readStore(KEY_FAIL_NOTIFY) || 0);
-  if (!last || now - last > 2 * 60 * 60 * 1000) {
-    writeStore(KEY_FAIL_NOTIFY, String(now));
-    notify(
-      "周三充值日打卡失败",
-      step,
-      message +
-        "\n登录态可能已失效：打开一次中国移动 App，脚本会在下次重试时自动补签。"
-    );
-  } else {
-    log("failure notification throttled");
+  return message;
+}
+
+function isFinalRetry() {
+  if (Number(readStore(KEY_ATTEMPT_COUNT) || 0) >= MAX_RETRIES) {
+    return true;
   }
+  var now = new Date();
+  var minutes = now.getHours() * 60 + now.getMinutes();
+  return minutes >= 11 * 60 + 30 || minutes < 6 * 60;
+}
+
+function beginAttempt(date) {
+  var count =
+    readStore(KEY_ATTEMPT_DATE) === date
+      ? Number(readStore(KEY_ATTEMPT_COUNT) || 0)
+      : 0;
+  count += 1;
+  writeStore(KEY_ATTEMPT_DATE, date);
+  writeStore(KEY_ATTEMPT_COUNT, String(count));
+  log("retry attempt " + count + "/" + MAX_RETRIES);
+}
+
+function failNow(step, reason, detail, subtitle) {
+  var message = failureMessage(step, reason, detail);
+  log("FINAL FAIL " + message);
+  if (readStore(KEY_FAIL_NOTIFY) === today()) {
+    log("failure notification already sent today");
+    return finish();
+  }
+  writeStore(KEY_FAIL_NOTIFY, today());
+  notify(
+    "周三充值日打卡失败",
+    subtitle || "重试已结束",
+    message +
+      "\n打开一次中国移动 App 刷新登录态后，明天会自动重试。"
+  );
   finish();
+}
+
+function fail(step, reason, detail) {
+  var message = failureMessage(step, reason, detail);
+  if (!isFinalRetry()) {
+    log(
+      "RETRY " +
+        message +
+        "（本次不通知，等待下一次定时重试）"
+    );
+    finish();
+    return;
+  }
+  failNow(step, reason, detail);
+}
+
+function notifySigned(date, subtitle, lines) {
+  if (readStore(KEY_SIGNED_NOTIFY_DATE) === date) {
+    log("signed notification already sent today");
+    return;
+  }
+  writeStore(KEY_SIGNED_NOTIFY_DATE, date);
+  writeStore(KEY_FAIL_NOTIFY, "");
+  notify("周三充值日打卡", subtitle, lines.join("\n"));
+}
+
+function markSigned(date) {
+  writeStore(KEY_SIGNED_DATE, date);
+  writeStore(KEY_FAIL_NOTIFY, "");
+  writeStore(KEY_ATTEMPT_COUNT, "0");
+}
+
+function isLimited(text) {
+  return /GWT_LIMITED|\[FL\]|活动太火爆|请稍后重试/.test(
+    String(text || "")
+  );
 }
 
 function toText(value) {
@@ -826,19 +890,29 @@ function verify(settings, pageUrl, allowRetry) {
       var signed =
         String(info.isTodaySign) === "1" ||
         String(info.isTodaySign) === "true";
-      if (signed) {
-        writeStore(KEY_SIGNED_DATE, today());
-        writeStore(KEY_FAIL_NOTIFY, "");
-        notify(
-          "周三充值日打卡",
-          "打卡成功",
-          "已连续打卡 " +
-            (info.signTimes || "?") +
-            " 天\n" +
-            today()
+      var already =
+        String(info.isTodaySign) === "0" &&
+        String(info.rdStatus) === "4";
+      if (signed || already) {
+        markSigned(today());
+        var lines = [today()];
+        if (signed) {
+          lines.unshift(
+            "已连续打卡 " + (info.signTimes || "?") + " 天"
+          );
+        } else {
+          lines.push("今日已打卡（服务端状态 rdStatus=4）");
+        }
+        notifySigned(
+          today(),
+          signed ? "打卡成功" : "今日已签到",
+          lines
         );
         finish();
         return;
+      }
+      if (isLimited(text)) {
+        return fail("查询打卡状态", "活动限流", text);
       }
       if (allowRetry) {
         var nextTask = pickClockTask(info);
@@ -876,19 +950,22 @@ function main() {
     typeof $argument === "undefined" ? null : $argument;
   var settings = loadSettings(argument);
   if (!settings.jwtToken && !settings.token) {
-    return fail(
+    return failNow(
       "配置",
       "缺少 jwtToken/token，请先打开中国移动 App 抓取登录凭据",
-      settingsStatus(settings)
+      settingsStatus(settings),
+      "配置缺失"
     );
   }
   if (!settings.yx || !settings.userCheckId) {
-    return fail(
+    return failNow(
       "配置",
       "缺少 yx/userCheckId，请退出中国移动 App 重新登录抓取",
-      settingsStatus(settings)
+      settingsStatus(settings),
+      "配置缺失"
     );
   }
+  beginAttempt(today());
   step0(settings, function () {
     step1(settings, function (loginUrl) {
       step2(settings, loginUrl);

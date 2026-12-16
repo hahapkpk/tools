@@ -168,7 +168,6 @@ function main() {
     function (error, response, data) {
       if (error) {
         console.log("[CMCC] keepalive error: " + error);
-        alertOnce("会话保活失败", "网络错误: " + String(error));
         $done();
         return;
       }

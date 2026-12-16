@@ -11,6 +11,216 @@ function assert(condition, message) {
   if (!condition) throw new Error("ASSERT FAILED: " + message);
 }
 
+function dateKey(now) {
+  return (
+    String(now.getFullYear()) +
+    String(now.getMonth() + 1).padStart(2, "0") +
+    String(now.getDate()).padStart(2, "0")
+  );
+}
+
+function fixedDate(iso) {
+  const RealDate = Date;
+  return class extends RealDate {
+    constructor(...args) {
+      if (args.length) {
+        super(...args);
+      } else {
+        super(iso);
+      }
+    }
+
+    static now() {
+      return new RealDate(iso).getTime();
+    }
+  };
+}
+
+function runCheckinFlow(options) {
+  options = options || {};
+  const checkinSource = fs.readFileSync(
+    path.join(__dirname, "cmcc-checkin.loon.js"),
+    "utf8"
+  );
+  const today = dateKey(
+    options.now ? new Date(options.now) : new Date()
+  );
+  const store = Object.assign(
+    {
+      cmcc_jwt_token: "jwt-from-store",
+      cmcc_session_token: "token-from-store",
+      cmcc_yx: "yx-from-store",
+      cmcc_user_check_id: "check-id-from-store",
+    },
+    options.store || {}
+  );
+  if (options.signedToday) store.cmcc_checkin_date = today;
+  const notifications = [];
+  const requests = [];
+  const logs = [];
+  let doneCount = 0;
+  let markstatusCount = 0;
+
+  function sendJson(spec, callback) {
+    const hasBody =
+      spec &&
+      Object.prototype.hasOwnProperty.call(spec, "body");
+    const status = spec && spec.status ? spec.status : 200;
+    const body = hasBody ? spec.body : spec;
+    callback(
+      null,
+      { status, headers: {} },
+      typeof body === "string" ? body : JSON.stringify(body)
+    );
+  }
+
+  function getReply(url, callback) {
+    requests.push(url);
+    if (url.indexOf("/qwhdsso/login") >= 0) {
+      const status = options.loginStatus || 200;
+      callback(
+        null,
+        { status, headers: {} },
+        status === 200
+          ? '<script>var loginPath = "/qwhdsso/appTokenLogin?sid=test";</script>'
+          : "mock login error"
+      );
+      return;
+    }
+    if (url.indexOf("/qwhdmark/") >= 0) {
+      callback(
+        null,
+        {
+          status: 200,
+          headers: {
+            "set-cookie":
+              "QWHD_SESSION_TOKEN=session-from-page; Path=/; HttpOnly",
+          },
+        },
+        "<html>check-in page</html>"
+      );
+      return;
+    }
+    callback(null, { status: 500, headers: {} }, "unexpected get");
+  }
+
+  function postReply(url, callback) {
+    requests.push(url);
+    if (url.indexOf("appTokenLogin") >= 0) {
+      callback(
+        null,
+        { status: 200, headers: {} },
+        JSON.stringify({
+          code: "SUCCESS",
+          data: {
+            url:
+              "https://wx.10086.cn/qwhdhub/qwhdmark/1021122301" +
+              "?channelId=P00000132551&yx=yx-from-store",
+            jwt: "rotated-jwt",
+          },
+        })
+      );
+      return;
+    }
+    if (url.indexOf("/domark") >= 0) {
+      sendJson(
+        options.domark || {
+          code: "SUCCESS",
+          success: true,
+          msg: "签到成功",
+          data: { markPrize: null },
+        },
+        callback
+      );
+      return;
+    }
+    if (url.indexOf("/markstatus") >= 0) {
+      let spec = options.markstatus;
+      if (typeof spec === "function") spec = spec(markstatusCount);
+      if (Array.isArray(spec)) {
+        spec = spec[Math.min(markstatusCount, spec.length - 1)];
+      }
+      markstatusCount += 1;
+      sendJson(
+        spec || { code: "SUCCESS", data: {} },
+        callback
+      );
+      return;
+    }
+    if (url.indexOf("/taskAward/") >= 0) {
+      sendJson(
+        {
+          code: "SUCCESS",
+          data: {
+            prizeName: "500MB日包流量券",
+            prizeValue: 500,
+            prizeCategory: "FLOW",
+          },
+        },
+        callback
+      );
+      return;
+    }
+    callback(null, { status: 500, headers: {} }, "unexpected post");
+  }
+
+  const sandbox = {
+    $argument: options.argument || {},
+    $persistentStore: {
+      read(key) {
+        return Object.prototype.hasOwnProperty.call(store, key)
+          ? store[key]
+          : null;
+      },
+      write(value, key) {
+        store[key] = String(value);
+        return true;
+      },
+    },
+    $httpClient: {
+      get(request, callback) {
+        getReply(request.url, callback);
+      },
+      post(request, callback) {
+        postReply(request.url, callback);
+      },
+    },
+    $notification: {
+      post(title, subtitle, body) {
+        notifications.push({ title, subtitle, body });
+      },
+    },
+    $done() {
+      doneCount += 1;
+    },
+    console: {
+      log(message) {
+        logs.push(String(message));
+      },
+    },
+    setTimeout,
+    Date: options.now ? fixedDate(options.now) : Date,
+    Math,
+    JSON,
+    String,
+    Number,
+    Object,
+    RegExp,
+    Error,
+    encodeURIComponent,
+    decodeURIComponent,
+    escape,
+    TextDecoder,
+    TextEncoder,
+    Uint8Array,
+    ArrayBuffer,
+  };
+  vm.runInNewContext(checkinSource, sandbox, {
+    filename: "cmcc-checkin.loon.js",
+  });
+  return { store, notifications, requests, logs, doneCount, today };
+}
+
 function run(request, initialStore) {
   const store = Object.assign({}, initialStore || {});
   const writes = [];
@@ -532,6 +742,7 @@ function runKeepaliveCookieTest() {
     cmcc_session_token: "JSESSIONID=old; ticketID=old-ticket",
   };
   let doneCount = 0;
+  const logs = [];
   const sandbox = {
     $argument: { node: "DIRECT" },
     $persistentStore: {
@@ -563,7 +774,11 @@ function runKeepaliveCookieTest() {
     $done() {
       doneCount += 1;
     },
-    console: { log() {} },
+    console: {
+      log(message) {
+        logs.push(String(message));
+      },
+    },
     Date,
     Math,
     JSON,
@@ -588,6 +803,75 @@ function runKeepaliveCookieTest() {
     store.cmcc_refresh_cookie.indexOf("ticketID=old-ticket") >= 0,
     "keepalive should keep existing cookie fields"
   );
+  assert(
+    logs.some(
+      (line) => line.indexOf("[CMCC] keepalive ok") >= 0
+    ),
+    "keepalive success should be logged"
+  );
+}
+
+function runKeepaliveErrorSilentTest() {
+  const source = fs.readFileSync(
+    path.join(__dirname, "cmcc-keepalive.loon.js"),
+    "utf8"
+  );
+  const store = {
+    cmcc_refresh_url:
+      "https://client.app.coc.10086.cn/biz-orange/DN/refreshSession",
+    cmcc_refresh_body: "x".repeat(200),
+    cmcc_refresh_xs: "test-xs",
+    cmcc_refresh_cookie: "JSESSIONID=old; ticketID=old-ticket",
+    cmcc_session_token: "JSESSIONID=old; ticketID=old-ticket",
+  };
+  const notifications = [];
+  let doneCount = 0;
+  const sandbox = {
+    $argument: { node: "DIRECT" },
+    $persistentStore: {
+      read(key) {
+        return Object.prototype.hasOwnProperty.call(store, key)
+          ? store[key]
+          : null;
+      },
+      write(value, key) {
+        store[key] = String(value);
+        return true;
+      },
+    },
+    $httpClient: {
+      post(options, callback) {
+        callback(new Error("network down"), null, null);
+      },
+    },
+    $notification: {
+      post(title, subtitle, body) {
+        notifications.push({ title, subtitle, body });
+      },
+    },
+    $done() {
+      doneCount += 1;
+    },
+    console: { log() {} },
+    Date,
+    Math,
+    JSON,
+    String,
+    Number,
+    Object,
+    RegExp,
+    Error,
+    decodeURIComponent,
+    encodeURIComponent,
+  };
+  vm.runInNewContext(source, sandbox, {
+    filename: "cmcc-keepalive.loon.js",
+  });
+  assert(
+    notifications.length === 0,
+    "keepalive network errors should not send an intermediate notification"
+  );
+  assert(doneCount === 1, "keepalive error should finish once");
 }
 
 function runCheckinSkipSignedDateTest() {
@@ -845,14 +1129,14 @@ function runCheckinSuccessMarksDateTest() {
   assert(doneCount === 1, "successful flow should finish once");
 }
 
-function runCheckinFailureThrottleTest() {
+function runCheckinConfigFailureOnceTest() {
   const checkinSource = fs.readFileSync(
     path.join(__dirname, "cmcc-checkin.loon.js"),
     "utf8"
   );
   const store = {
     cmcc_session_token: "token-only",
-    cmcc_checkin_fail_notify: String(Date.now() - 60 * 1000),
+    cmcc_checkin_fail_notify: dateKey(new Date()),
   };
   const notifications = [];
   let doneCount = 0;
@@ -908,9 +1192,9 @@ function runCheckinFailureThrottleTest() {
   });
   assert(
     notifications.length === 0,
-    "failure notification should be throttled within two hours"
+    "configuration failure should notify at most once per day"
   );
-  assert(doneCount === 1, "throttled failure should still finish once");
+  assert(doneCount === 1, "deduplicated failure should finish once");
 }
 
 function runCheckinClaimOnlyTest() {
@@ -1080,11 +1364,161 @@ function runCheckinClaimOnlyTest() {
   );
   assert(
     notifications.length === 1 &&
-      notifications[0].subtitle === "奖励领取" &&
+      notifications[0].subtitle === "今日已签到" &&
       notifications[0].body.indexOf("500MB日包流量券") >= 0,
-    "claim-only should notify the claimed award"
+    "claim-only should send one 今日已签到 notification with the award"
   );
   assert(doneCount === 1, "claim-only should finish once");
+}
+
+function runCheckinTransientFailureTest() {
+  const result = runCheckinFlow({
+    loginStatus: 500,
+    now: "2026-12-16T09:00:00+08:00",
+  });
+  assert(
+    result.notifications.length === 0,
+    "transient failure before the retry window ends must stay silent"
+  );
+  assert(
+    result.logs.some((line) => line.indexOf("RETRY 登录页") >= 0),
+    "transient failure should be logged for diagnosis"
+  );
+  assert(result.doneCount === 1, "transient failure should finish once");
+}
+
+function runCheckinFinalFailureTest() {
+  const result = runCheckinFlow({
+    loginStatus: 500,
+    now: "2026-12-16T11:30:00+08:00",
+  });
+  assert(
+    result.notifications.length === 1 &&
+      result.notifications[0].subtitle === "重试已结束",
+    "final retry failure should send one summary notification"
+  );
+  assert(
+    result.notifications[0].body.indexOf("登录页") >= 0,
+    "final failure notification should include the failing step"
+  );
+}
+
+function runCheckinPrizeNoConfigTest() {
+  const result = runCheckinFlow({
+    domark: {
+      code: "SUCCESS",
+      success: true,
+      msg: "未配置对应奖品",
+      status: "PRIZE_NO_CONFIG",
+      data: { markPrize: null },
+    },
+  });
+  assert(
+    result.notifications.length === 1 &&
+      result.notifications[0].subtitle === "签到成功",
+    "PRIZE_NO_CONFIG should still count as a successful sign-in"
+  );
+  const body = result.notifications[0].body;
+  assert(
+    body.indexOf("签到成功但未配置奖品") >= 0,
+    "PRIZE_NO_CONFIG should be explained without implying an award"
+  );
+  assert(
+    body.indexOf("PRIZE_NO_CONFIG") < 0 &&
+      body.indexOf('"code"') < 0,
+    "success notification must not include the raw JSON response"
+  );
+}
+
+function runCheckinAlreadySignedTest() {
+  const result = runCheckinFlow({
+    domark: {
+      code: "FAILED",
+      msg: "今日已签到过，无法再次签到",
+      status: "HAVE_MARKED",
+      success: false,
+      data: {
+        taskAwardChance: [
+          {
+            id: "312781",
+            taskType: "accumulate",
+            num: "12",
+            prizeType: "1",
+            prize: null,
+            lackDay: null,
+            status: null,
+          },
+        ],
+      },
+    },
+  });
+  assert(
+    result.notifications.length === 1 &&
+      result.notifications[0].subtitle === "今日已签到",
+    "HAVE_MARKED should send exactly one 今日已签到 notification"
+  );
+  const body = result.notifications[0].body;
+  assert(
+    body.indexOf("500MB日包流量券") >= 0,
+    "already-signed notification should include claimed awards"
+  );
+  assert(
+    body.indexOf("HAVE_MARKED") < 0,
+    "already-signed notification must not include raw JSON"
+  );
+}
+
+function runCheckinMarkStatusReloginTest() {
+  const result = runCheckinFlow({
+    signedToday: true,
+    now: "2026-12-16T09:00:00+08:00",
+    markstatus: [
+      {
+        code: "GOTO_LOGIN",
+        msg: "需要去登录",
+        status: "GOTO_LOGIN",
+        success: false,
+        data: null,
+      },
+      {
+        code: "SUCCESS",
+        data: {
+          taskAwardChance: [
+            {
+              id: "312781",
+              taskType: "accumulate",
+              num: "12",
+              prizeType: "1",
+              prize: null,
+              lackDay: null,
+              status: null,
+            },
+          ],
+        },
+      },
+    ],
+  });
+  const loginCount = result.requests.filter(
+    (url) => url.indexOf("/qwhdsso/login") >= 0
+  ).length;
+  const markstatusCount = result.requests.filter(
+    (url) => url.indexOf("/markstatus") >= 0
+  ).length;
+  assert(
+    loginCount === 2 && markstatusCount === 2,
+    "GOTO_LOGIN should trigger one login refresh and one status retry"
+  );
+  assert(
+    result.requests.some(
+      (url) => url.indexOf("/taskAward/312781") >= 0
+    ),
+    "claim should continue after the refreshed login"
+  );
+  assert(
+    result.notifications.length === 1 &&
+      result.notifications[0].subtitle === "今日已签到",
+    "relogin claim should still send one 今日已签到 notification"
+  );
 }
 
 runLoginTest();
@@ -1104,9 +1538,15 @@ runStorageContractTest();
 runCheckinActivityUrlTest();
 runCheckinStatusTest();
 runKeepaliveCookieTest();
+runKeepaliveErrorSilentTest();
 runCheckinSkipSignedDateTest();
 runCheckinSuccessMarksDateTest();
-runCheckinFailureThrottleTest();
+runCheckinConfigFailureOnceTest();
 runCheckinClaimOnlyTest();
+runCheckinTransientFailureTest();
+runCheckinFinalFailureTest();
+runCheckinPrizeNoConfigTest();
+runCheckinAlreadySignedTest();
+runCheckinMarkStatusReloginTest();
 
 console.log("capture mock tests passed: 20 scenarios + storage contract");
