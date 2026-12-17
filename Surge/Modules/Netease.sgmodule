@@ -1,0 +1,39 @@
+#!name=网易云音乐
+#!author=ddgksf2013
+# Source https://raw.githubusercontent.com/ifflagged/Romeo/main/Modules/Surge/ddgksf2013/NeteaseAds.sgmodule
+
+[Map Local]
+^https?:\/\/interface(\d)?\.music\.163\.com\/e?api\/content\/activity\/music\/jar\/template\/list data-type=text data=" " status-code=200
+^https?:\/\/interface(\d)?\.music\.163\.com\/e?api\/sp\/flow\/popup\/query data-type=text data=" " status-code=200
+^https?:\/\/interface(\d)?\.music\.163\.com\/e?api\/vipmall\/couponcfg\/get data-type=text data=" " status-code=200
+^https?:\/\/interface(\d)?\.music\.163\.com\/w?eapi\/(resource-exposure\/)?activity data-type=text data=" " status-code=200
+^https?:\/\/interface(\d)?\.music\.163\.com\/e?api\/comment\/feed\/inserted\/resources data-type=text data=" " status-code=200
+^https?:\/\/interface(\d)?\.music\.163\.com\/e?api\/resource-exposure\/config data-type=text data=" " status-code=200
+
+[Script]
+Netease-1 = type=http-response, pattern=^https?:\/\/interface(\d)?\.music\.163\.com\/e?api\/link\/home\/framework\/tab, script-path=https://raw.githubusercontent.com/ifflagged/Romeo/main/Modules/JavaScript/ddgksf2013/NeteaseAds/ddgksf2013_netease.adblock.js, requires-body=true, max-size=-1, timeout=60
+Netease-2 = type=http-response, pattern=^https?:\/\/interface(\d)?\.music\.163\.com\/e?api\/link\/page\/discovery\/resource\/show, script-path=https://raw.githubusercontent.com/ifflagged/Romeo/main/Modules/JavaScript/ddgksf2013/NeteaseAds/ddgksf2013_netease.adblock.js, requires-body=true, max-size=-1, timeout=60
+Netease-3 = type=http-response, pattern=^https?:\/\/interface(\d)?\.music\.163\.com\/e?api\/link\/page\/rcmd\/resource\/show, script-path=https://raw.githubusercontent.com/ifflagged/Romeo/main/Modules/JavaScript/ddgksf2013/NeteaseAds/ddgksf2013_netease.adblock.js, requires-body=true, max-size=-1, timeout=60
+Netease-4 = type=http-response, pattern=^https?:\/\/interface(\d)?\.music\.163\.com\/e?api\/ios\/upgrade\/get, script-path=https://raw.githubusercontent.com/ifflagged/Romeo/main/Modules/JavaScript/ddgksf2013/NeteaseAds/ddgksf2013_netease.adblock.js, requires-body=true, max-size=-1, timeout=60
+Netease-5 = type=http-response, pattern=^https?:\/\/interface(\d)?\.music\.163\.com\/e?api\/search\/default\/keyword\/list, script-path=https://raw.githubusercontent.com/ifflagged/Romeo/main/Modules/JavaScript/ddgksf2013/NeteaseAds/ddgksf2013_netease.adblock.js, requires-body=true, max-size=-1, timeout=60
+Netease-6 = type=http-response, pattern=^https?:\/\/interface(\d)?\.music\.163\.com\/e?api\/search\/rcmd\/keyword\/get, script-path=https://raw.githubusercontent.com/ifflagged/Romeo/main/Modules/JavaScript/ddgksf2013/NeteaseAds/ddgksf2013_netease.adblock.js, requires-body=true, max-size=-1, timeout=60
+Netease-7 = type=http-response, pattern=^https?:\/\/interface(\d)?\.music\.163\.com\/e?api\/search\/chart\/list, script-path=https://raw.githubusercontent.com/ifflagged/Romeo/main/Modules/JavaScript/ddgksf2013/NeteaseAds/ddgksf2013_netease.adblock.js, requires-body=true, max-size=-1, timeout=60
+Netease-8 = type=http-response, pattern=^https?:\/\/interface(\d)?\.music\.163\.com\/e?api\/search\/chart\/detail, script-path=https://raw.githubusercontent.com/ifflagged/Romeo/main/Modules/JavaScript/ddgksf2013/NeteaseAds/ddgksf2013_netease.adblock.js, requires-body=true, max-size=-1, timeout=60
+Netease-9 = type=http-response, pattern=^https?:\/\/interface(\d)?\.music\.163\.com\/e?api\/search\/suggest\/keyword\/get, script-path=https://raw.githubusercontent.com/ifflagged/Romeo/main/Modules/JavaScript/ddgksf2013/NeteaseAds/ddgksf2013_netease.adblock.js, requires-body=true, max-size=-1, timeout=60
+Netease-10 = type=http-response, pattern=^https?:\/\/interface(\d)?\.music\.163\.com\/e?api\/search\/specialkeyword\/get, script-path=https://raw.githubusercontent.com/ifflagged/Romeo/main/Modules/JavaScript/ddgksf2013/NeteaseAds/ddgksf2013_netease.adblock.js, requires-body=true, max-size=-1, timeout=60
+Netease-11 = type=http-response, pattern=^https?:\/\/interface(\d)?\.music\.163\.com\/e?api\/ad\/loading\/get, script-path=https://raw.githubusercontent.com/ifflagged/Romeo/main/Modules/JavaScript/ddgksf2013/NeteaseAds/ddgksf2013_netease.adblock.js, requires-body=true, max-size=-1, timeout=60
+Netease-12 = type=http-response, pattern=^https?:\/\/interface(\d)?\.music\.163\.com\/e?api\/ad\/loading\/current, script-path=https://raw.githubusercontent.com/ifflagged/Romeo/main/Modules/JavaScript/ddgksf2013/NeteaseAds/ddgksf2013_netease.adblock.js, requires-body=true, max-size=-1, timeout=60
+Netease-13 = type=http-response, pattern=^https?:\/\/interface(\d)?\.music\.163\.com\/e?api\/ad\/get, script-path=https://raw.githubusercontent.com/ifflagged/Romeo/main/Modules/JavaScript/ddgksf2013/NeteaseAds/ddgksf2013_netease.adblock.js, requires-body=true, max-size=-1, timeout=60
+Netease-14 = type=http-response, pattern=^https?:\/\/interface(\d)?\.music\.163\.com\/e?api\/link\/position\/show\/resource, script-path=https://raw.githubusercontent.com/ifflagged/Romeo/main/Modules/JavaScript/ddgksf2013/NeteaseAds/ddgksf2013_netease.adblock.js, requires-body=true, max-size=-1, timeout=60
+Netease-15 = type=http-response, pattern=^https?:\/\/interface(\d)?\.music\.163\.com\/e?api\/link\/scene\/show\/resource, script-path=https://raw.githubusercontent.com/ifflagged/Romeo/main/Modules/JavaScript/ddgksf2013/NeteaseAds/ddgksf2013_netease.adblock.js, requires-body=true, max-size=-1, timeout=60
+Netease-16 = type=http-response, pattern=^https?:\/\/interface(\d)?\.music\.163\.com\/e?api\/vip\/cashier\/tspopup\/get, script-path=https://raw.githubusercontent.com/ifflagged/Romeo/main/Modules/JavaScript/ddgksf2013/NeteaseAds/ddgksf2013_netease.adblock.js, requires-body=true, max-size=-1, timeout=60
+Netease-17 = type=http-response, pattern=^https?:\/\/interface(\d)?\.music\.163\.com\/e?api\/vipnewcenter\/app\/resource\/newaccountpage, script-path=https://raw.githubusercontent.com/ifflagged/Romeo/main/Modules/JavaScript/ddgksf2013/NeteaseAds/ddgksf2013_netease.adblock.js, requires-body=true, max-size=-1, timeout=60
+Netease-18 = type=http-response, pattern=^https?:\/\/interface(\d)?\.music\.163\.com\/e?api\/side-bar\/mini-program\/music-service\/account, script-path=https://raw.githubusercontent.com/ifflagged/Romeo/main/Modules/JavaScript/ddgksf2013/NeteaseAds/ddgksf2013_netease.adblock.js, requires-body=true, max-size=-1, timeout=60
+Netease-19 = type=http-response, pattern=^https?:\/\/interface(\d)?\.music\.163\.com\/e?api\/delivery\/deliver, script-path=https://raw.githubusercontent.com/ifflagged/Romeo/main/Modules/JavaScript/ddgksf2013/NeteaseAds/ddgksf2013_netease.adblock.js, requires-body=true, max-size=-1, timeout=60
+Netease-20 = type=http-response, pattern=^https?:\/\/interface(\d)?\.music\.163\.com\/e?api\/delivery\/batch-deliver, script-path=https://raw.githubusercontent.com/ifflagged/Romeo/main/Modules/JavaScript/ddgksf2013/NeteaseAds/ddgksf2013_netease.adblock.js, requires-body=true, max-size=-1, timeout=60
+Netease-21 = type=http-response, pattern=^https?:\/\/interface(\d)?\.music\.163\.com\/e?api\/yunbei\/account\/entrance\/get, script-path=https://raw.githubusercontent.com/ifflagged/Romeo/main/Modules/JavaScript/ddgksf2013/NeteaseAds/ddgksf2013_netease.adblock.js, requires-body=true, max-size=-1, timeout=60
+Netease-22 = type=http-response, pattern=^https?:\/\/interface(\d)?\.music\.163\.com\/e?api\/creator\/musician\/reminder\/message\/get, script-path=https://raw.githubusercontent.com/ifflagged/Romeo/main/Modules/JavaScript/ddgksf2013/NeteaseAds/ddgksf2013_netease.adblock.js, requires-body=true, max-size=-1, timeout=60
+Netease-23 = type=http-response, pattern=^https?:\/\/interface(\d)?\.music\.163\.com\/e?api\/batch, script-path=https://raw.githubusercontent.com/ifflagged/Romeo/main/Modules/JavaScript/ddgksf2013/NeteaseAds/ddgksf2013_netease.adblock.js, requires-body=true, max-size=-1, timeout=60
+
+[MITM]
+hostname = %APPEND% interface*.music.163.com

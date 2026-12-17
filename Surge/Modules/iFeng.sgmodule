@@ -1,0 +1,34 @@
+#!name=凤凰新闻
+#!desc=Surge iOS 6 · iFeng
+
+[Rule]
+DOMAIN-SUFFIX,pangolin-sdk-toutiao.com,REJECT
+DOMAIN-SUFFIX,pangolin-sdk-toutiao1.com,REJECT
+DOMAIN-SUFFIX,pglstatp-toutiao.com,REJECT
+DOMAIN-SUFFIX,bytescm.com,REJECT
+DOMAIN,toblog.ctobsnssdk.com,REJECT
+DOMAIN,adsmind.ugdtimg.com,REJECT
+DOMAIN,webcast-open.douyin.com,REJECT
+DOMAIN,mssdk.volces.com,REJECT
+DOMAIN,apmplus.volces.com,REJECT
+DOMAIN,tnc3-alisc1.zijieapi.com,REJECT
+DOMAIN,sdk.e.qq.com,REJECT
+DOMAIN,mi.gdt.qq.com,REJECT
+DOMAIN,v.gdt.qq.com,REJECT
+DOMAIN,mazu.m.qq.com,REJECT
+DOMAIN,pgdt.ugdtimg.com,REJECT
+DOMAIN,images.pinduoduo.com,REJECT
+DOMAIN,t-dsp.pinduoduo.com,REJECT
+DOMAIN-SUFFIX,5hte21mz.com,REJECT
+DOMAIN,ssp.1rtb.com,REJECT
+DOMAIN,fp-it.fengkongcloud.com,REJECT
+DOMAIN-SUFFIX,shuzilm.cn,REJECT
+DOMAIN-SUFFIX,deliver.ifeng.com,REJECT
+DOMAIN,api.newad.ifeng.com,REJECT
+
+[MITM]
+hostname = %APPEND% nine.ifeng.com, *.deliver.ifeng.com, api.newad.ifeng.com
+
+[Script]
+iFeng-1 = type=http-response, pattern=(?i)^https:\/\/nine\.ifeng\.com\/(?:startUpAdd|startUpAdPrestrainList), requires-body=true, timeout=10, script-path=https://raw.githubusercontent.com/hahapkpk/js/main/main/scripts/ifeng_splash_cleaner.js
+iFeng-2 = type=http-response, pattern=(?i)^https:\/\/nine\.ifeng\.com\/(?:adPreload|advideopatchconfig), requires-body=true, timeout=10, script-path=https://raw.githubusercontent.com/hahapkpk/js/main/main/scripts/ifeng_ad_empty_dict.js

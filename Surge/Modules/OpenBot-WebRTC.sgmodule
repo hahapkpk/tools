@@ -1,0 +1,31 @@
+#!name=OpenBot直连
+#!desc=Surge iOS 6 · OpenBot-WebRTC
+
+[Rule]
+DOMAIN-SUFFIX,openbot.run,DIRECT
+DOMAIN-SUFFIX,openbot.site,DIRECT
+IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
+IP-CIDR,100.64.0.0/10,DIRECT,no-resolve
+IP-CIDR,172.67.136.14/32,DIRECT,no-resolve
+IP-CIDR,104.21.46.68/32,DIRECT,no-resolve
+IP-CIDR,23.81.40.73/32,DIRECT,no-resolve
+IP-CIDR,172.255.212.149/32,DIRECT,no-resolve
+IP-CIDR,23.106.44.143/32,DIRECT,no-resolve
+IP-CIDR,23.106.243.56/32,DIRECT,no-resolve
+IP-CIDR,95.216.243.233/32,DIRECT,no-resolve
+IP-CIDR,65.109.88.58/32,DIRECT,no-resolve
+IP-CIDR,36.155.215.118/32,DIRECT,no-resolve
+IP-CIDR,111.46.161.132/32,DIRECT,no-resolve
+IP-CIDR,111.46.161.133/32,DIRECT,no-resolve
+IP-CIDR,111.46.161.134/32,DIRECT,no-resolve
+IP-CIDR,111.46.161.135/32,DIRECT,no-resolve
+
+[General]
+always-real-ip = %APPEND% openbot.run,*.openbot.run,openbot.site,*.openbot.site
+tun-excluded-routes = %APPEND% 192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,172.255.212.149/32,111.46.161.132/32,111.46.161.133/32,111.46.161.134/32,111.46.161.135/32
+skip-proxy = %APPEND% openbot.run,*.openbot.run,openbot.site,*.openbot.site,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,100.64.0.0/10,172.255.212.149/32,111.46.161.132/32,111.46.161.133/32,111.46.161.134/32,111.46.161.135/32
+
+[MITM]
+hostname = %APPEND% -openbot.run,-*.openbot.run,-openbot.site,-*.openbot.site

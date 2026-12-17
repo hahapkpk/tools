@@ -1,0 +1,17 @@
+#!name=腾讯文档
+#!desc=Surge iOS 6 · TencentDocs
+
+[Rule]
+DOMAIN-SUFFIX,win.gdt.qq.com,REJECT
+DOMAIN-SUFFIX,rpt.gdt.qq.com,REJECT
+DOMAIN-SUFFIX,t.gdt.qq.com,REJECT
+DOMAIN-SUFFIX,nc.gdt.qq.com,REJECT
+DOMAIN-SUFFIX,p.l.qq.com,REJECT
+DOMAIN-SUFFIX,c.l.qq.com,REJECT
+DOMAIN-SUFFIX,pgdt.gtimg.cn,REJECT
+
+[MITM]
+hostname = %APPEND% docs.qq.com
+
+[Script]
+TencentDocs-1 = type=http-response, pattern=(?i)^https:\/\/docs\.qq\.com\/api\/advertise\/tianshu\/getads, requires-body=true, timeout=10, script-path=https://raw.githubusercontent.com/hahapkpk/js/main/scripts/tdocs_ad_cleaner.js

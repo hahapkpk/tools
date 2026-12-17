@@ -1,0 +1,15 @@
+#!name=测网速
+#!desc=Surge iOS 6 · SpeedTest
+
+[Rule]
+DOMAIN,ads.uutest.cn,REJECT
+DOMAIN,api-access.pangolin-sdk-toutiao.com,REJECT
+DOMAIN,api-access.pangolin-sdk-toutiao1.com,REJECT
+DOMAIN-SUFFIX,pglstatp-toutiao.com,REJECT
+DOMAIN,sdk.e.qq.com,REJECT
+DOMAIN,mi.gdt.qq.com,REJECT
+DOMAIN,open.e.kuaishou.com,REJECT
+DOMAIN,gdfp.gifshow.com,REJECT
+
+[Script]
+SpeedTest-1 = type=http-response, pattern=^http:\/\/uapi\.uutest\.cn\/ads\/index, requires-body=true, timeout=10, script-path=https://raw.githubusercontent.com/hahapkpk/js/main/scripts/uutest_ad_cleaner.js

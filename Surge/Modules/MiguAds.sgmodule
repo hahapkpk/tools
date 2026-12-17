@@ -1,0 +1,18 @@
+#!name=咪咕去广告
+#!author=ddgksf2013
+# Source https://raw.githubusercontent.com/ifflagged/Romeo/main/Modules/Surge/ddgksf2013/MiGuVideoAds.sgmodule
+
+[Body Rewrite]
+http-response-jq https://.*miguvideo\.com\/recommend-dynamic\/dataSource\/v\d\/recommend '.body.data=[]'
+http-response-jq https://.*migu\.cn\/search\/hotword '.body={}'
+
+[Map Local]
+https://.*miguvideo\.com\/request\/sdk data-type=text data=" " status-code=200
+https://.*miguvideo\.com\/deliver\/site\/batchMatch\/mergeSpot\/miguvideo data-type=text data=" " status-code=200
+
+[Script]
+MiguAds-1 = type=http-response, pattern=https://.*miguvideo\.com\/app-management\/v\d\/staticcache\/navigation-list\/miguvideo\/ios, script-path=https://raw.githubusercontent.com/ifflagged/Romeo/main/Modules/JavaScript/ddgksf2013/MiGuVideoAds/ddgksf2013_migu.ads.js, requires-body=true, max-size=-1, timeout=60
+MiguAds-2 = type=http-response, pattern=https://.*miguvideo\.com\/display\/v\d\/static\/PERSONAL_CENTER, script-path=https://raw.githubusercontent.com/ifflagged/Romeo/main/Modules/JavaScript/ddgksf2013/MiGuVideoAds/ddgksf2013_migu.ads.js, requires-body=true, max-size=-1, timeout=60
+
+[MITM]
+hostname = %APPEND% *.miguvideo.com, *.migu.cn

@@ -1,0 +1,22 @@
+#!name=Grok
+#!desc=Surge iOS 6 · Grok
+
+[Rule]
+DOMAIN-SUFFIX,grok.com,Global
+DOMAIN-SUFFIX,x.ai,Global
+DOMAIN-SUFFIX,grokusercontent.com,Global
+DOMAIN-SUFFIX,grokipedia.com,Global
+DOMAIN-SUFFIX,spacexsi.com,Global
+DOMAIN-SUFFIX,grokbot.com,Global
+DOMAIN,grok.x.com,Global
+DOMAIN-SUFFIX,cursor.sh,Global
+DOMAIN-SUFFIX,cursorvm.com,Global
+DOMAIN-SUFFIX,cursor.com,Global
+DOMAIN-SUFFIX,cursor-cdn.com,Global
+DOMAIN-SUFFIX,cursorapi.com,Global
+
+[General]
+always-real-ip = %APPEND% grok.com,*.grok.com,x.ai,*.x.ai,grokusercontent.com,*.grokusercontent.com,grokipedia.com,*.grokipedia.com,spacexsi.com,*.spacexsi.com,grokbot.com,*.grokbot.com,grok.x.com,cursor.sh,*.cursor.sh,cursorvm.com,*.cursorvm.com,cursor.com,*.cursor.com,cursor-cdn.com,*.cursor-cdn.com,cursorapi.com,*.cursorapi.com
+
+[MITM]
+hostname = %APPEND% -grok.com,-*.grok.com,-x.ai,-*.x.ai,-grokusercontent.com,-*.grokusercontent.com,-grokipedia.com,-*.grokipedia.com,-spacexsi.com,-*.spacexsi.com,-grokbot.com,-*.grokbot.com,-grok.x.com,-cursor.sh,-*.cursor.sh,-cursorvm.com,-*.cursorvm.com,-cursor.com,-*.cursor.com,-cursor-cdn.com,-*.cursor-cdn.com,-cursorapi.com,-*.cursorapi.com

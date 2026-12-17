@@ -1,0 +1,34 @@
+#!name=OpenBot分流
+#!desc=Surge iOS 6 · OpenBot-Split
+
+[Rule]
+DOMAIN,turn-jp.openbot.run,DIRECT
+DOMAIN,turn-sg.openbot.run,DIRECT
+DOMAIN,turn-us.openbot.run,DIRECT
+DOMAIN,turn-au.openbot.run,DIRECT
+DOMAIN,turn.openbot.run,DIRECT
+DOMAIN,stun.openbot.run,DIRECT
+DOMAIN,signal-jp.openbot.run,Global
+DOMAIN,signal-sg.openbot.run,Global
+DOMAIN,signal-us.openbot.run,Global
+DOMAIN,signal-au.openbot.run,Global
+DOMAIN,signal.openbot.run,Global
+DOMAIN-SUFFIX,openbot.run,Global
+DOMAIN-SUFFIX,openbot.site,Global
+IP-CIDR,23.81.40.73/32,DIRECT,no-resolve
+IP-CIDR,172.255.212.149/32,DIRECT,no-resolve
+IP-CIDR,23.106.44.143/32,DIRECT,no-resolve
+IP-CIDR,23.106.243.56/32,DIRECT,no-resolve
+IP-CIDR,95.216.243.233/32,DIRECT,no-resolve
+IP-CIDR,65.109.88.58/32,DIRECT,no-resolve
+IP-CIDR,172.67.136.14/32,Global,no-resolve
+IP-CIDR,104.21.46.68/32,Global,no-resolve
+IP-CIDR,111.46.161.0/24,DIRECT,no-resolve
+IP-CIDR,36.155.215.118/32,DIRECT,no-resolve
+
+[General]
+always-real-ip = %APPEND% openbot.run,*.openbot.run,openbot.site,*.openbot.site
+tun-included-routes = %APPEND% 23.81.40.73/32,172.255.212.149/32,23.106.44.143/32,23.106.243.56/32,95.216.243.233/32,65.109.88.58/32,172.67.136.14/32,104.21.46.68/32
+
+[MITM]
+hostname = %APPEND% -openbot.run,-*.openbot.run,-openbot.site,-*.openbot.site

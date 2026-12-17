@@ -1,0 +1,4 @@
+*.conf text eol=lf
+*.sgmodule text eol=lf
+*.js text eol=lf
+*.md text eol=lf
