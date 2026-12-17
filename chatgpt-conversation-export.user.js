@@ -1,0 +1,638 @@
+// ==UserScript==
+// @name         ChatGPT 对话导出 · PDF / Markdown / PNG
+// @namespace    https://github.com/hahapkpk/tools
+// @version      1.0.0
+// @description  在本机整理已加载的对话，支持逐条选择、滚动收集、长图和分页 PDF。
+// @match        https://chatgpt.com/*
+// @match        https://chat.openai.com/*
+// @run-at       document-idle
+// @noframes
+// @grant        GM_registerMenuCommand
+// @license      MIT
+// ==/UserScript==
+
+(() => {
+  'use strict';
+  if (window.top !== window || document.getElementById('gpt-export-local')) return;
+  const all = (root, selector) => Array.from(root.querySelectorAll(selector));
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  function el(tag, text, cls) {
+    const e = document.createElement(tag);
+    if (text != null) e.textContent = text;
+    if (cls) e.className = cls;
+    return e;
+  }
+  const title = () => (document.title.replace(/^ChatGPT\s*[-–—|:：]\s*|\s*[-–—|]\s*ChatGPT$/gi, '').trim() || 'ChatGPT 对话').slice(0, 150);
+  const roleName = r => r === 'user' ? '我' : 'ChatGPT';
+  const pad = n => String(n).padStart(2, '0');
+  const safeFile = s => s.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 90).trim().replace(/[. ]+$/, '') || 'ChatGPT';
+  const clean = s => s.replace(/\u200b/g, '').replace(/\u00a0/g, ' ');
+  const tick = String.fromCharCode(96);
+  function link(raw) {
+    if (!raw) return '';
+    try {
+      const u = new URL(raw, location.href);
+      return /^(https?:|mailto:)$/.test(u.protocol) ? u.href : '';
+    } catch { return ''; }
+  }
+
+  // The detached tree carries only text, safe formatting, and references to
+  // images already present in the page. Never copy the site's HTML or handlers.
+  const media = new WeakMap();
+  function picture(source, alt) {
+    const out = el('img');
+    out.alt = alt || '图片';
+    media.set(out, source);
+    return out;
+  }
+  const ignore = 'script,style,noscript,template,iframe,form,textarea,select,nav,footer,[hidden],[aria-hidden="true"],.sr-only,.turn-action-controls,[data-code-block-controls],[data-history-section],[data-turn-recap],[data-testid="copy-turn-action-button"],[data-testid="good-response-turn-action-button"]';
+  function convert(n) {
+    if (n.nodeType === 3) return document.createTextNode(clean(n.data));
+    if (n.nodeType !== 1 || n.matches(ignore)) return null;
+    const tag = n.localName;
+    if (n.matches('.katex,.katex-display,math')) {
+      const tex = n.querySelector('annotation[encoding="application/x-tex"]')?.textContent;
+      const delim = n.matches('.katex-display,[display="block"]') ? '$$' : '$';
+      return el(delim.length === 2 ? 'div' : 'span', tex ? delim + tex + delim : n.querySelector('.katex-html')?.textContent || n.textContent, 'math');
+    }
+    if (tag === 'svg') {
+      if ((n.viewBox?.baseVal.width || n.clientWidth) < 80 && n.clientWidth < 80) return null;
+      return picture(n, n.querySelector('title')?.textContent || '图表');
+    }
+    if (tag === 'img') {
+      if (n.matches('[role="presentation"],[data-testid*="avatar"]') || (n.width && n.width <= 24 && n.height <= 24)) return null;
+      return picture(n, n.alt);
+    }
+    if (tag === 'canvas') return picture(n, '画布');
+    if (tag === 'button' || n.matches('[role="button"]')) {
+      const img = n.querySelector('img:not([role="presentation"])');
+      if (img && (img.naturalWidth > 60 || img.alt)) return convert(img);
+      if (n.matches('[role="checkbox"],[data-d-component="checkbox"]')) return el('span', n.getAttribute('aria-checked') === 'true' ? '☑ ' : '☐ ');
+      if (n.matches('[data-d-component="pressable"],[data-testid*="citation"]')) return el('span', n.textContent);
+      if (!n.querySelector('p,pre,table')) return null;
+    }
+    if (tag === 'input') return n.type === 'checkbox' ? el('span', n.checked ? '☑ ' : '☐ ') : null;
+    if (tag === 'pre' || n.hasAttribute('data-code-block')) {
+      const src = n.querySelector('[data-code-block-source]') || n;
+      const code = src.querySelector('code') || src;
+      const lang = n.dataset.language || code.className?.toString().match(/(?:lang(?:uage)?-)([\w.+#-]+)/)?.[1] || '';
+      const pre = el('pre');
+      pre.dataset.lang = lang.replace(/[^\w.+#-]/g,'').slice(0,32);
+      const lines = all(code, '.cm-line,.view-line');
+      const copy = code.cloneNode(true);
+      all(copy,'button,[role="button"],[data-code-block-controls],.sr-only').forEach(e => e.remove());
+      all(copy,'br').forEach(e => e.replaceWith('\n'));
+      pre.append(el('code', lines.length ? lines.map(l => l.textContent).join('\n') : copy.textContent));
+      return pre;
+    }
+    if (n.matches('[data-d-component="divider"]')) return el('hr');
+    const allowed = /^(div|section|p|h[1-6]|ul|ol|li|strong|em|b|i|u|del|s|mark|small|blockquote|code|br|hr|table|thead|tbody|tfoot|tr|th|td|caption|a|sup|sub|figure|figcaption|dl|dt|dd)$/;
+    const out = el(allowed.test(tag) ? tag : 'span');
+    if (tag === 'a' && link(n.getAttribute('href'))) out.href = link(n.getAttribute('href'));
+    if (tag === 'ol') out.start = n.start;
+    if (/^(td|th)$/.test(tag)) {
+      out.colSpan = n.colSpan;
+      out.rowSpan = n.rowSpan;
+    }
+    if (n.classList.contains('whitespace-pre-wrap')) out.className = 'literal';
+    for (const child of n.childNodes) {
+      const part = convert(child);
+      if (part) out.append(part);
+    }
+    if (!out.hasChildNodes() && !/^(hr|br|td|th)$/.test(tag)) return null;
+    return out;
+  }
+
+  const modern = '[data-user-message-bubble],[data-response-body]';
+  const legacy = '[data-message-author-role="user"],[data-message-author-role="assistant"]';
+  function collect(cache) {
+    const result = [];
+    const roots = all(document,'main').filter(m => !m.parentElement.closest('main') && m.getClientRects().length && m.offsetWidth);
+    const scope = roots.find(m => m.querySelector(modern + ',' + legacy + ',[data-final-response]')) || roots[0] || document.body;
+    const selector = modern + ',[data-final-response],' + legacy + ',[data-turn="user"],[data-turn="assistant"]';
+    const counts = new Map();
+    for (const n of all(scope,selector)) {
+      if (n.closest('[hidden],[inert],nav,aside,[data-history-section],[data-turn-recap],[aria-hidden="true"]') || !n.getClientRects().length) continue;
+      if (n.matches('[data-turn],[data-final-response]') && !n.matches(modern) && n.querySelector(modern + ',' + legacy + ',[data-final-response]')) continue;
+      if (n.matches(legacy) && n.querySelector(modern + ',[data-final-response]')) continue;
+      if (n.parentElement.closest(modern)) continue;
+      const role = n.matches('[data-user-message-bubble]') ? 'user' : n.dataset.messageAuthorRole || n.dataset.turn || 'assistant';
+      // Skip rebuilding unchanged messages as the viewport moves.
+      const turn = n.closest('[data-turn-key],[data-message-id],[data-testid^="conversation-turn-"],[data-turn-id]');
+      const id = turn?.dataset.turnKey || turn?.dataset.messageId || turn?.dataset.turnId || turn?.dataset.testid || n.closest('[data-virtualized-turn]')?.querySelector('[data-turn-key]')?.dataset.turnKey;
+      const key = role + ':' + (id || n.textContent);
+      const index = counts.get(key) || 0;
+      counts.set(key,index+1);
+      const unique = key + ':' + index;
+      const old = cache?.get(n);
+      const signature = cache && [n.textContent.length,n.childElementCount,n.offsetHeight,all(n,'img,svg,canvas').length].join('/');
+      if (old && old.item.key === unique && old.signature === signature) {
+        result.push(old.item);
+        continue;
+      }
+      const body = el('div',null,'body');
+      const rich = all(n,'.markdown,.prose').filter(m => !m.parentElement.closest('.markdown,.prose') && !m.closest('[data-history-section]'));
+      const parts = role === 'assistant' && rich.length && !all(n,'img,pre,table').some(e=>!e.closest('.markdown,.prose')) ? rich : [n];
+      for (const p of parts) {
+        const piece = convert(p);
+        if (piece) body.append(piece);
+      }
+      if (role === 'user' && !body.querySelector('p,pre')) body.classList.add('literal');
+      const text = body.textContent.trim();
+      if (!text && !body.querySelector('img')) continue;
+      const item = {key:unique,role,body,preview:text.replace(/\s+/g,' ').slice(0,100) || '[图片]',node:n};
+      cache?.set(n,{item,signature});
+      result.push(item);
+    }
+    return result;
+  }
+
+  // Read mounted turns in overlapping viewports. No private conversation API.
+  async function scan() {
+    const first = collect()[0]?.node;
+    if (!first) throw Error('没有找到消息，请先打开一段对话。');
+    let sc = first.parentElement;
+    while (sc && sc !== document.body && !(sc.scrollHeight > sc.clientHeight + 4 && /auto|scroll|overlay/.test(getComputedStyle(sc).overflowY))) sc = sc.parentElement;
+    if (!sc || sc === document.body) sc = document.scrollingElement;
+    const start = sc.scrollTop, path = location.pathname;
+    const found = new Map(), cache = new WeakMap();
+    const jump = y => sc.scrollTo({top:y,behavior:'instant'});
+    const check = () => {
+      if (cancel || location.pathname !== path || !sc.isConnected) throw Error('收集已停止，请重新打开面板。');
+    };
+    try {
+      for (let i=0;i<12;i++) {
+        check(); jump(0); await wait(280); check();
+        if (sc.scrollTop < 3) break;
+      }
+      let end = 0;
+      for (let i=0;i<1500;i++) {
+        check();
+        const batch = collect(cache);
+        for (const m of batch) found.set(m.key,m);
+        status.textContent = '正在滚动收集 · ' + found.size + ' 条';
+        if (sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 4) {
+          if (++end >= 3) return [...found.values()];
+          await wait(320);
+        } else {
+          end = 0;
+          jump(sc.scrollTop + Math.max(120,sc.clientHeight * .85));
+          await wait(115);
+        }
+      }
+      throw Error('对话太长，未能收集到末尾。请分段导出。');
+    } finally { if (location.pathname === path && sc.isConnected) jump(start); }
+  }
+
+  function markdown(messages, name) {
+    const refs = [];
+    const escape = s => s.replace(/([\\`*_[\]<>~])/g,'\\$1').replace(/^(\s*)([#>+-]|\d+\.)(?=\s)/gm,'$1\\$2');
+    const fence = (s,min) => tick.repeat(Math.max(min,...Array.from(s.matchAll(/`+/g),m=>m[0].length+1)));
+    const block = s => '\n\n' + s + '\n\n';
+    function md(n, depth=0) {
+      if (n.nodeType === 3) return escape(n.data).replace(/\n/g,'  \n');
+      const tag = n.localName;
+      const children = () => Array.from(n.childNodes,c=>md(c,depth)).join('');
+      if (tag === 'pre') {
+        const code = n.textContent, marker = fence(code,3);
+        return block(marker + n.dataset.lang + '\n' + code + (code.endsWith('\n') ? '' : '\n') + marker);
+      }
+      if (tag === 'code') {
+        const s = n.textContent, mark = fence(s,1), sp = /^`|`$/.test(s) ? ' ' : '';
+        return mark+sp+s+sp+mark;
+      }
+      if (n.className === 'math') return tag === 'div' ? block(n.textContent) : n.textContent;
+      if (tag === 'img') {
+        if (!n.src) return escape('['+n.alt+']');
+        const id = 'gpt-image-'+(refs.length+1);
+        refs.push('['+id+']: '+n.src);
+        return block('!['+escape(n.alt)+']['+id+']');
+      }
+      if (tag === 'table') {
+        const rows = Array.from(n.rows,r=>Array.from(r.cells,c=>md(c).trim().replace(/\n+/g,'<br>').replace(/\|/g,'\\|')));
+        if (!rows.length) return '';
+        const cols = Math.max(...rows.map(r=>r.length));
+        if (!n.rows[0].querySelector('th')) rows.unshift(Array(cols).fill(''));
+        rows.splice(1,0,Array(cols).fill('---'));
+        return block(rows.map(r=>'| '+Array.from({length:cols},(_,i)=>r[i]||'').join(' | ')+' |').join('\n'));
+      }
+      if (tag === 'ul' || tag === 'ol') {
+        const list = Array.from(n.children,(li,i)=>{
+          const mark = tag === 'ol' ? (n.start+i)+'. ' : '- ';
+          return mark + md(li,depth+1).trim().replace(/\n{2,}/g,'\n').replace(/\n/g,'\n'+' '.repeat(mark.length));
+        }).join('\n');
+        return depth ? '\n'+list+'\n' : block(list);
+      }
+      const s = children();
+      if (/^h[1-6]$/.test(tag)) return block('#'.repeat(Math.min(6,2+Number(tag[1])))+' '+s.trim());
+      switch(tag) {
+        case 'a': return n.href ? '['+(s||escape(n.href))+'](<'+n.href+'>)' : s;
+        case 'strong': case 'b': return '**'+s+'**';
+        case 'em': case 'i': return '*'+s+'*';
+        case 'del': case 's': return '~~'+s+'~~';
+        case 'hr': return block('---');
+        case 'br': return '  \n';
+        case 'blockquote': return block(s.trim().replace(/^/gm,'> '));
+        case 'p': case 'div': case 'section': case 'figure': case 'figcaption': case 'dt': case 'dd': return s.trim() ? block(s.trim()) : '';
+        default: return s;
+      }
+    }
+    // Collapse structural whitespace only outside fenced blocks.
+    function compact(s) {
+      let mark = '';
+      return s.split('\n').filter((line,i,arr)=>{
+        if (mark) { if (line.trim() === mark) mark=''; return true; }
+        mark = line.trim().match(/^`{3,}/)?.[0] || '';
+        return line.trim() || !i || arr[i-1].trim();
+      }).join('\n').trim();
+    }
+    const parts = messages.map(m=>'## '+roleName(m.role)+'\n\n'+compact(md(m.body)));
+    return '# '+escape(name)+'\n\n'+parts.concat(refs).join('\n\n')+'\n';
+  }
+
+  function decode(url) {
+    return new Promise((resolve,reject)=>{
+      const img = new Image();
+      const timer = setTimeout(()=>reject(Error('图片加载超时')),15000);
+      img.onload = () => { clearTimeout(timer); resolve(img); };
+      img.onerror = () => { clearTimeout(timer); reject(Error('浏览器无法渲染图片')); };
+      img.src = url;
+    });
+  }
+  const svgUrl = xml => 'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(xml);
+  const serialize = e => new XMLSerializer().serializeToString(e);
+  async function snapshot(src) {
+    let w = src.naturalWidth || src.width, h = src.naturalHeight || src.height;
+    if (src.localName === 'svg') {
+      const svg = src.cloneNode(true);
+      all(svg,'script,style,iframe,object,embed,link,animate,set,animateTransform,image,use').forEach(e=>e.remove());
+      for (const e of [svg,...all(svg,'*')]) {
+        for (const a of Array.from(e.attributes)) {
+          if (/^on|href|src/i.test(a.name) || /url\(\s*['"]?(?!#)/i.test(a.value)) e.removeAttribute(a.name);
+        }
+      }
+      const box = src.viewBox?.baseVal;
+      const sw = box?.width || src.clientWidth || 600, sh = box?.height || src.clientHeight || 360;
+      const ratio = Math.min(2,1920/Math.max(sw,sh));
+      w = Math.max(1,Math.round(sw*ratio));
+      h = Math.max(1,Math.round(sh*ratio));
+      svg.setAttribute('width',w); svg.setAttribute('height',h);
+      src = await decode(svgUrl(serialize(svg)));
+    } else if (src.localName === 'img' && !src.naturalWidth) {
+      if (!src.complete) await Promise.race([src.decode(),wait(1800)]);
+      w = src.naturalWidth; h = src.naturalHeight;
+    }
+    if (!w || !h) throw Error('无图像');
+    const scale = Math.min(1,1920/Math.max(w,h));
+    const c = el('canvas');
+    c.width = Math.max(1,Math.round(w*scale)); c.height = Math.max(1,Math.round(h*scale));
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = 'white'; ctx.fillRect(0,0,c.width,c.height);
+    ctx.drawImage(src,0,0,c.width,c.height);
+    return c.toDataURL(src.localName === 'img' && w*h>800000 ? 'image/jpeg' : 'image/png',.94);
+  }
+  async function prepare(items) {
+    let missing = 0;
+    const out = [];
+    for (const m of items) {
+      const body = m.body.cloneNode(true);
+      const originals = all(m.body,'img');
+      let i = 0;
+      for (const img of all(body,'img')) {
+        const source = media.get(originals[i++]);
+        try { img.src = await snapshot(source); }
+        catch { missing++; img.replaceWith(el('span','〔'+img.alt+' · 图片未能嵌入〕','fallback')); }
+      }
+      out.push({role:m.role,body});
+    }
+    return {out,missing};
+  }
+
+  const W = 808;
+  const sheetCSS = `
+    *{box-sizing:border-box}
+    html,body{padding:0;margin:0;background:white;color-scheme:light}
+    .paper{width:808px;padding:42px 46px;color:#202e37;background:white;font:17px/1.72 "Segoe UI","Microsoft YaHei",Arial,sans-serif;overflow-wrap:anywhere}
+    .kicker{font-size:13px;font-weight:700;letter-spacing:2px;color:#087869}
+    .title{font-size:30px;line-height:1.4;font-weight:700;margin:8px 0 26px;letter-spacing:-.4px}
+    .msg{border-top:1px solid #d8e3e3;padding:21px 0 18px}
+    .speaker{color:#087869;font-size:15px;font-weight:bold;line-height:24px;margin-bottom:10px;break-after:avoid}
+    .num{display:inline-block;background:#e0f5ef;border-radius:6px;padding:0 8px;margin-right:10px;font-size:13px;vertical-align:1px}
+    .user .num{background:#e6edfc}
+    .user .speaker{color:#345290}
+    .user .body{background:#f3f6fc;border-radius:12px;padding:14px 18px}
+    h1,h2,h3,h4,h5,h6{margin:18px 0 10px;line-height:1.45;break-after:avoid}
+    h1{font-size:24px}h2{font-size:22px}h3{font-size:20px}h4,h5,h6{font-size:18px}
+    p,ul,ol,blockquote,figure,dl{margin:10px 0}li>p{margin:4px 0}ul,ol{padding-left:1.65em}
+    a{color:#036c88;text-decoration:underline}
+    blockquote{border-left:4px solid #80beb4;padding:3px 14px;color:#445861}
+    pre,code{font:15px/1.6 Consolas,"Microsoft YaHei",monospace}
+    code{background:#edf2f4;border-radius:4px;padding:2px 4px;white-space:pre-wrap}
+    pre{background:#f1f5f8;border:1px solid #dde6eb;border-radius:10px;margin:14px 0;padding:16px;white-space:pre-wrap;tab-size:4;overflow-wrap:anywhere}
+    pre code{padding:0;background:none}
+    pre[data-lang]:not([data-lang=""])::before{content:attr(data-lang);display:block;font:600 12px/22px "Segoe UI",sans-serif;color:#546b78;margin-bottom:6px}
+    .literal,.math{white-space:pre-wrap}
+    .math{font-family:"Cambria Math",serif}
+    table{border-collapse:collapse;width:100%;table-layout:fixed;font-size:15px;line-height:1.55;margin:15px 0}
+    th,td{border:1px solid #cad9de;padding:8px 10px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+    th{background:#e9f4f1}td>p,th>p{margin:0}tr,img{break-inside:avoid}
+    img{display:block;max-width:100%;max-height:820px;object-fit:contain;margin:12px auto}
+    .fallback{color:#865811;font-size:14px}hr{border:0;border-top:1px solid #d8e3e3}
+    @page{size:A4;margin:15mm}
+    @media print{.paper{width:100%;padding:0;font-size:15px}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}img{max-height:230mm}}
+  `;
+  async function sheet(items,name) {
+    const frame = el('iframe');
+    frame.setAttribute('aria-hidden','true');
+    frame.style.cssText='position:fixed;top:0;left:-12000px;width:808px;height:900px;border:0;pointer-events:none';
+    document.body.append(frame);
+    try {
+      const doc = frame.contentDocument;
+      doc.title = name;
+      doc.head.append(el('style',sheetCSS));
+      const paper = el('div',null,'paper');
+      paper.append(el('div','CHATGPT   /   '+items.length+' 条消息','kicker'),el('div',name,'title'));
+      items.forEach((m,i)=>{
+        const section = el('div',null,'msg '+m.role);
+        const label = el('div',roleName(m.role),'speaker');
+        label.prepend(el('span',pad(i+1),'num'));
+        section.append(label,m.body);
+        paper.append(section);
+      });
+      doc.body.append(paper);
+      await Promise.all(all(paper,'img').map(img=>img.decode()));
+      await doc.fonts.ready;
+      if (paper.offsetWidth!==W || !paper.offsetHeight) throw Error('排版失败，请刷新页面后重试。');
+      return {frame,paper};
+    } catch(e) { frame.remove(); throw e; }
+  }
+
+  // Choose page boundaries between actual line boxes, including wrapped code.
+  function pages(paper, limit) {
+    const total = paper.offsetHeight;
+    if (total <= limit) return [[0,total]];
+    const doc = paper.ownerDocument, range = doc.createRange();
+    const boxes = [];
+    const add = r => { if(r.height) boxes.push([Math.floor(r.top)-1,Math.ceil(r.bottom)+1]); };
+    const walk = doc.createTreeWalker(paper,NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) {
+      range.selectNodeContents(walk.currentNode);
+      for (const r of range.getClientRects()) add(r);
+    }
+    for (const e of all(paper,'img,tr,.speaker,.title,h1,h2,h3,h4,h5,h6,pre,blockquote,.user .body')) {
+      const r = e.getBoundingClientRect();
+      if (r.height < limit*(e.matches("img") ? .94 : .65)) add({top:r.top,bottom:r.bottom+(e.matches('.speaker,h1,h2,h3,h4,h5,h6')?40:0),height:r.height});
+    }
+    boxes.sort((a,b)=>a[0]-b[0]);
+    const bands = [];
+    for (const box of boxes) {
+      const last = bands.at(-1);
+      if (last && box[0] < last[1] && Math.max(last[1],box[1])-last[0] < limit*.94) last[1]=Math.max(last[1],box[1]);
+      else bands.push(box);
+    }
+    const cuts = [];
+    let y=0;
+    while(y<total) {
+      let end = Math.min(total,y+limit);
+      if (end < total) {
+        for(let i=bands.length-1;i>=0;i--) {
+          const [a,b] = bands[i];
+          if (a < end && b > end && a > y+40) end=a;
+        }
+        if (total-end < 44 && !boxes.some(([a,b])=>b>end)) end=total;
+      }
+      cuts.push([y,end-y]); y=end;
+    }
+    return cuts;
+  }
+  function painter(paper) {
+    const xml = serialize(paper);
+    return async (y,h) => {
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="'+W+'" height="'+h+'"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml" style="transform:translateY(-'+y+'px)"><style>'+sheetCSS+'</style>'+xml+'</div></foreignObject></svg>';
+      const img = await decode(svgUrl(svg));
+      const c = el('canvas');
+      c.width=W*2; c.height=h*2;
+      const ctx=c.getContext('2d');
+      ctx.fillStyle='white'; ctx.fillRect(0,0,c.width,c.height);
+      ctx.drawImage(img,0,0,c.width,c.height);
+      return c;
+    };
+  }
+
+  const bytes = s=>new TextEncoder().encode(s);
+  const encode = (canvas,type) => new Promise((resolve,reject)=>{
+    canvas.toBlob(b=>b ? resolve(b) : reject(Error('图像过大，请减少勾选的消息。')),type,.95);
+  });
+
+  // Minimal image-only PDF 1.4. Keep JPEG data as blobs instead of base64.
+  async function pdf(paper,progress) {
+    const pageWidth=595.28,pageHeight=841.89,scale=(pageWidth-36)/W;
+    const cuts=pages(paper,Math.floor((pageHeight-64)/scale));
+    const draw=painter(paper);
+    const parts=[], offsets=[0];
+    let pos=0;
+    const push=b=>{ if(typeof b==='string') b=bytes(b); parts.push(b); pos+=b.size??b.length; };
+    function obj(id,value,stream) {
+      offsets[id]=pos;
+      push(id+' 0 obj\n'+value);
+      if(stream) { push('\nstream\n'); push(stream); push('\nendstream'); }
+      push('\nendobj\n');
+    }
+    push('%PDF-1.4\n%âãÏÓ\n');
+    obj(1,'<< /Type /Catalog /Pages 2 0 R >>');
+    obj(2,'<< /Type /Pages /Count '+cuts.length+' /Kids ['+cuts.map((_,i)=>(i*3+4)+' 0 R').join(' ')+'] >>');
+    obj(3,'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+    for (const [i,[y,h]] of cuts.entries()) {
+      progress(i,cuts.length);
+      const c=await draw(y,h), jpg=await encode(c,'image/jpeg');
+      const id=i*3+4, ht=(h*scale).toFixed(3);
+      obj(id,'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+pageWidth+' '+pageHeight+'] /Resources << /XObject << /Im '+(id+1)+' 0 R >> /Font << /F1 3 0 R >> >> /Contents '+(id+2)+' 0 R >>');
+      obj(id+1,'<< /Type /XObject /Subtype /Image /Width '+c.width+' /Height '+c.height+' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '+jpg.size+' >>',jpg);
+      c.width=1;
+      const stream=bytes('q '+(pageWidth-36)+' 0 0 '+ht+' 18 '+(pageHeight-24-Number(ht)).toFixed(3)+' cm /Im Do Q\nBT /F1 9 Tf 0.36 0.43 0.46 rg 495 18 Td ('+(i+1)+' / '+cuts.length+') Tj ET');
+      obj(id+2,'<< /Length '+stream.length+' >>',stream);
+    }
+    const start=pos;
+    push('xref\n0 '+offsets.length+'\n0000000000 65535 f \n');
+    for (const off of offsets.slice(1)) push(String(off).padStart(10,'0')+' 00000 n \n');
+    push('trailer\n<< /Size '+offsets.length+' /Root 1 0 R >>\nstartxref\n'+start+'\n%%EOF\n');
+    return new Blob(parts,{type:'application/pdf'});
+  }
+
+  // ZIP store mode is enough for PNGs, which are already compressed.
+  async function zip(images) {
+    const table = Uint32Array.from({length:256},(_,x)=>{
+      for(let i=0;i<8;i++) x=(x>>>1)^((x&1)?0xedb88320:0);
+      return x;
+    });
+    const local=[],directory=[];
+    let offset=0,size=0;
+    const le=(...numbers)=>new Uint8Array(numbers.flatMap(([n,len])=>Array.from({length:len},(_,i)=>(n>>>(8*i))&255)));
+    const now=new Date(),time=(now.getHours()<<11)|(now.getMinutes()<<5)|(now.getSeconds()>>1);
+    const date=((now.getFullYear()-1980)<<9)|((now.getMonth()+1)<<5)|now.getDate();
+    for(const [i,img] of images.entries()) {
+      const name=bytes('ChatGPT-'+String(i+1).padStart(3,'0')+'.png');
+      let crc=-1;
+      for(const b of new Uint8Array(await img.arrayBuffer())) crc=(crc>>>8)^table[(crc^b)&255];
+      const common=le([20,2],[0,2],[0,2],[time,2],[date,2],[~crc,4],[img.size,4],[img.size,4],[name.length,2],[0,2]);
+      local.push(le([0x04034b50,4]),common,name,img);
+      directory.push(le([0x02014b50,4],[20,2]),common,le([0,2],[0,2],[0,2],[0,4],[offset,4]),name);
+      size+=46+name.length; offset+=30+name.length+img.size;
+      if (offset+size>=0xffffffff) throw Error('文件过大，请分批导出。');
+    }
+    return new Blob([...local,...directory,le([0x06054b50,4],[0,4],[images.length,2],[images.length,2],[size,4],[offset,4],[0,2])],{type:'application/zip'});
+  }
+  async function png(paper,progress) {
+    const cuts=pages(paper,6800),draw=painter(paper),images=[];
+    for(const [i,cut] of cuts.entries()) {
+      progress(i,cuts.length);
+      const c=await draw(...cut);
+      images.push(await encode(c,'image/png')); c.width=1;
+    }
+    return images.length===1 ? images[0] : zip(images);
+  }
+  function download(blob,file) {
+    const a=el('a');
+    a.href=URL.createObjectURL(blob); a.download=file;
+    document.body.append(a);
+    a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+  }
+
+  const host=el('div');
+  host.id='gpt-export-local';
+  host.style.cssText='all:initial!important;position:fixed!important;right:16px!important;bottom:clamp(88px,16vh,188px)!important;z-index:2147483600!important;color-scheme:light!important';
+  const root=host.attachShadow({mode:'closed'});
+  root.append(el('style',`
+    *{box-sizing:border-box;font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;color:inherit}
+    [hidden]{display:none!important}
+    button{background:white;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid #d6dfdf;padding:7px 11px;border-radius:9px;white-space:nowrap;font-weight:600;color:#213438}
+    button:hover{background:#eff7f5;border-color:#91c6bb}
+    button:disabled{cursor:default;opacity:.48}
+    button:focus-visible,input:focus-visible{outline:2px solid #0a8878;outline-offset:2px}
+    .launch{border-radius:30px;box-shadow:0 2px 10px #0b24251a;padding:9px 14px}
+    .launch:before{content:"↓";font:bold 19px/18px sans-serif;color:#007761}
+    .panel{color:#1b3033;background:white;box-shadow:0 12px 54px #061e2530;border:1px solid #dce4e4;border-radius:18px;padding:18px;display:flex;flex-direction:column;gap:12px;width:min(390px,calc(100vw - 24px));max-height:calc(100dvh - 125px);position:fixed;right:14px;bottom:92px;overflow:auto;text-align:left}
+    header,.actions,.formats{display:flex;align-items:center;gap:7px}
+    header{justify-content:space-between}
+    strong{font-weight:700;font-size:18px}
+    .close,.actions button,.print{border:0;background:transparent;padding:4px;color:#087463;font-size:13px}
+    .close{font-size:22px;line-height:1;padding:4px 8px;color:#647a7d}
+    .actions button:last-child{margin-left:auto}
+    .actions button:hover,.print:hover{background:#e9f5f2}
+    .name{display:block;width:100%;min-height:38px;padding:7px 11px;border:1px solid #d6dfdf;border-radius:8px;background:white}
+    .list{overflow:auto;overscroll-behavior:contain;border:1px solid #e0e8e8;border-radius:10px;min-height:58px;max-height:32vh}
+    label{display:flex;align-items:center;gap:8px;padding:10px;cursor:pointer}
+    label+label{border-top:1px solid #edf1f1}
+    label:hover{background:#f6f9f9}
+    input[type=checkbox]{accent-color:#087766;width:16px;height:16px;flex:none;margin:0}
+    .role{font-size:12px;font-weight:600;color:#087463;min-width:52px}
+    .role.user{color:#3a5b9b}
+    .excerpt{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:13px}
+    .formats button{flex:1;padding:10px 5px}
+    .formats button:first-child{background:#087766;border-color:#087766;color:white}
+    .formats button:first-child:hover{background:#065c50}
+    .note,.status{color:#627577;font-size:12px;line-height:1.6}
+    .status{font-size:13px;color:#36595a}
+    .print{align-self:center}
+    @media(max-width:600px){.launch{padding:8px 11px;font-size:12px}.panel{right:12px;bottom:16px;max-height:calc(100dvh - 32px)}}
+    @media print{:host{display:none!important}}
+  `));
+  function button(text,fn,cls) {
+    const b=el('button',text,cls); b.type='button'; b.addEventListener('click',fn); return b;
+  }
+  let list=[],cancel=false,busy=false,path='';
+  const launch=button('导出',openPanel,'launch');
+  launch.title='导出 ChatGPT 对话';
+  launch.setAttribute('aria-label','导出');
+  const panel=el('section',null,'panel'), head=el('header'),nameInput=el('input',null,'name');
+  panel.hidden=true; panel.setAttribute('aria-label','导出对话');
+  nameInput.setAttribute('aria-label','导出标题及文件名'); nameInput.maxLength=150;
+  const close=button('×',closePanel,'close'); close.title='关闭或停止';
+  head.append(el('strong','导出对话'),close);
+  const actions=el('div',null,'actions'),choices=el('div',null,'list'),status=el('div','','status'),formats=el('div',null,'formats');
+  status.setAttribute('role','status');
+  const selected=()=>list.filter(m=>m.check.checked);
+  function update() {
+    const count=selected().length;
+    status.textContent=list.length ? '已选 '+count+' / '+list.length+' 条消息' : '暂未找到消息，请打开对话并等待回答加载。';
+    all(panel,'.formats button,.print').forEach(b=>b.disabled=busy || !count);
+  }
+  function setList(data) {
+    list=data; choices.replaceChildren();
+    for(const m of data) {
+      const label=el('label'),check=el('input'); m.check=check;
+      check.type='checkbox'; check.checked=true; check.onchange=update;
+      label.append(check,el('span',roleName(m.role),'role '+m.role),el('span',m.preview,'excerpt'));
+      choices.append(label);
+    }
+    choices.hidden=!list.length; update();
+  }
+  function choose(fn) { list.forEach((m,i)=>m.check.checked=fn(m,i)); update(); }
+  function openPanel() {
+    if(busy) return;
+    path=location.pathname; nameInput.value=title();
+    setList(collect()); panel.hidden=false; launch.hidden=true;
+  }
+  function closePanel() {
+    cancel=true; panel.hidden=true; launch.hidden=false;
+    setList([]); nameInput.value='';
+  }
+  function guard() {
+    if(cancel || path!==location.pathname) throw Error('对话已切换，请关闭面板后重新打开。');
+  }
+  async function run(fn) {
+    if(busy) return;
+    busy=true; cancel=false;
+    const controls=all(panel,'input,button:not(.close)');
+    controls.forEach(b=>b.disabled=true);
+    try { guard(); await fn(); }
+    catch(e) { status.textContent='未完成 · '+e.message.slice(0,120); }
+    finally {
+      busy=false;
+      controls.forEach(b=>b.disabled=false);
+      const msg=status.textContent; update(); status.textContent=msg;
+    }
+  }
+  async function save(type) {
+    const chosen=selected(),name=nameInput.value.trim()||title();
+    if(!chosen.length) return;
+    status.textContent='正在整理 '+chosen.length+' 条消息…';
+    const {out,missing}=await prepare(chosen);
+    const warn=missing ? ' · '+missing+' 张图片无法嵌入，已标注' : '';
+    guard();
+    let blob,ext=type;
+    if(type==='md') blob=new Blob([markdown(out,name)],{type:'text/markdown;charset=utf-8'});
+    else {
+      const {frame,paper}=await sheet(out,name);
+      let printing=false;
+      try {
+        guard();
+        if (type==='print') {
+          const win=frame.contentWindow;
+          win.addEventListener('afterprint',()=>setTimeout(()=>frame.remove(),500),{once:true});
+          status.textContent='请在打印窗口中选择“另存为 PDF”'+warn;
+          win.print(); printing=true;
+          setTimeout(()=>frame.remove(),180000);
+          return;
+        }
+        const progress=(i,count)=>{
+          guard();
+          status.textContent='正在生成 '+type.toUpperCase()+' · '+(i+1)+' / '+count;
+        };
+        blob=await (type==='pdf' ? pdf : png)(paper,progress);
+        if(blob.type==='application/zip') ext='zip';
+      } finally { if(!printing) frame.remove(); }
+    }
+    guard();
+    download(blob,safeFile(name)+'.'+ext);
+    status.textContent=(ext==='zip'?'已生成分段 PNG，打包下载 ZIP':'已生成 '+ext.toUpperCase()+'，请查看浏览器下载')+warn;
+  }
+  actions.append(button('全选',()=>choose(()=>true)),button('清空',()=>choose(()=>false)),button('仅回答',()=>choose(m=>m.role==='assistant')),button('滚动收集',()=>run(async()=>{const data=await scan();guard();setList(data);})));
+  for (const [label,type] of [['PDF','pdf'],['Markdown','md'],['PNG 长图','png']]) formats.append(button(label,()=>run(()=>save(type))));
+  panel.append(head,nameInput,actions,choices,status,formats,button('打印 / 另存为可复制文字的 PDF',()=>run(()=>save('print')),'print'),el('div','默认读取页面已加载的消息。长对话可先滚动收集，再核对首尾。直接下载的 PDF 为图片版，超长 PNG 会分段打包。','note'));
+  root.append(launch,panel); document.body.append(host);
+  root.addEventListener('keydown',e=>{ if(e.key==='Escape') closePanel(); e.stopPropagation(); });
+  if(typeof GM_registerMenuCommand==='function') GM_registerMenuCommand('导出当前对话',openPanel);
+  setInterval(()=>{ if(!panel.hidden && path!==location.pathname) closePanel(); },800);
+})();
