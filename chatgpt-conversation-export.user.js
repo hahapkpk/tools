@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ChatGPT 对话导出 · PDF / Markdown / PNG
 // @namespace    https://github.com/hahapkpk/tools
-// @version      1.1.0
+// @version      1.1.1
 // @description  在本机整理已加载的对话，支持逐条选择、滚动收集、长图和分页 PDF。
 // @match        https://chatgpt.com/*
 // @match        https://chat.openai.com/*
@@ -22,9 +22,12 @@
     if (cls) e.className = cls;
     return e;
   }
-  const title = () => (document.title.replace(/^ChatGPT\s*[-–—|:：]\s*|\s*[-–—|]\s*ChatGPT$/gi, '').trim() || '对话记录').slice(0, 150);
-  const roleName = (r,hide=false) => r === 'user' ? '我' : hide ? '回答' : 'ChatGPT';
-  const defaultTitle = hide => hide ? title().replace(/ChatGPT/ig,'').replace(/^[\s|—–:：-]+|[\s|—–:：-]+$/g,'') || '对话记录' : title();
+  const roleName = r => r === 'user' ? '我' : 'ChatGPT';
+  function defaultTitle(docMode) {
+    const title=document.title.replace(/^ChatGPT\s*[-–—|:：]\s*|\s*[-–—|]\s*ChatGPT$/gi, '').trim().slice(0,150);
+    if (!docMode) return title || '对话记录';
+    return title.replace(/ChatGPT/ig,'').replace(/^[\s|—–:：-]+|[\s|—–:：-]+$/g,'') || '未命名文档';
+  }
   const pad = n => String(n).padStart(2, '0');
   const safeFile = s => s.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 90).trim().replace(/[. ]+$/, '') || '对话记录';
   const clean = s => s.replace(/\u200b/g, '').replace(/\u00a0/g, ' ');
@@ -185,7 +188,8 @@
     } finally { if (location.pathname === path && sc.isConnected) jump(start); }
   }
 
-  function markdown(messages, name, hide) {
+  function markdown(messages, name, docMode) {
+    const headingOffset=docMode ? Number(messages.some(m=>m.body.querySelector('h1'))) : 2;
     const refs = [];
     const escape = s => s.replace(/([\\`*_[\]<>~])/g,'\\$1').replace(/^(\s*)([#>+-]|\d+\.)(?=\s)/gm,'$1\\$2');
     const fence = (s,min) => tick.repeat(Math.max(min,...Array.from(s.matchAll(/`+/g),m=>m[0].length+1)));
@@ -225,7 +229,7 @@
         return depth ? '\n'+list+'\n' : block(list);
       }
       const s = children();
-      if (/^h[1-6]$/.test(tag)) return block('#'.repeat(Math.min(6,2+Number(tag[1])))+' '+s.trim());
+      if (/^h[1-6]$/.test(tag)) return block('#'.repeat(Math.max(2,Math.min(6,headingOffset+Number(tag[1]))))+' '+s.trim());
       switch(tag) {
         case 'a': return n.href ? '['+(s||escape(n.href))+'](<'+n.href+'>)' : s;
         case 'strong': case 'b': return '**'+s+'**';
@@ -247,7 +251,7 @@
         return line.trim() || !i || arr[i-1].trim();
       }).join('\n').trim();
     }
-    const parts = messages.map(m=>'## '+roleName(m.role,hide)+'\n\n'+compact(md(m.body)));
+    const parts = messages.map(m=>(docMode ? '' : '## '+roleName(m.role)+'\n\n')+compact(md(m.body)));
     return '# '+escape(name)+'\n\n'+parts.concat(refs).join('\n\n')+'\n';
   }
 
@@ -326,6 +330,8 @@
     .paper{width:808px;padding:42px 46px;color:#202e37;background:white;font:17px/1.72 "Segoe UI","Microsoft YaHei",Arial,sans-serif;overflow-wrap:anywhere}
     .kicker{font-size:13px;font-weight:700;letter-spacing:2px;color:#087869}
     .title{font-size:30px;line-height:1.4;font-weight:700;margin:8px 0 26px;letter-spacing:-.4px}
+    .document .title{margin:0 0 20px;padding-bottom:15px;border-bottom:1px solid #d8e3e3;break-after:avoid}
+    .document>.body+.body{margin-top:16px}
     .msg{border-top:1px solid #d8e3e3;padding:21px 0 18px}
     .speaker{color:#087869;font-size:15px;font-weight:bold;line-height:24px;margin-bottom:10px;break-after:avoid}
     .num{display:inline-block;background:#e0f5ef;border-radius:6px;padding:0 8px;margin-right:10px;font-size:13px;vertical-align:1px}
@@ -353,7 +359,7 @@
     @page{size:A4;margin:15mm}
     @media print{.paper{width:100%;padding:0;font-size:15px}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}img{max-height:230mm}}
   `;
-  async function sheet(items,name,hide) {
+  async function sheet(items,name,docMode) {
     const frame = el('iframe');
     frame.setAttribute('aria-hidden','true');
     frame.style.cssText='position:fixed;top:0;left:-12000px;width:808px;height:900px;border:0;pointer-events:none';
@@ -362,11 +368,16 @@
       const doc = frame.contentDocument;
       doc.title = name;
       doc.head.append(el('style',sheetCSS));
-      const paper = el('div',null,'paper');
-      paper.append(el('div',(hide ? '' : 'CHATGPT   /   ')+items.length+' 条消息','kicker'),el('div',name,'title'));
+      const paper = el('div',null,docMode ? 'paper document' : 'paper');
+      if (!docMode) paper.append(el('div','CHATGPT   /   '+items.length+' 条消息','kicker'));
+      paper.append(el('div',name,'title'));
       items.forEach((m,i)=>{
+        if (docMode) {
+          paper.append(m.body);
+          return;
+        }
         const section = el('div',null,'msg '+m.role);
-        const label = el('div',roleName(m.role,hide),'speaker');
+        const label = el('div',roleName(m.role),'speaker');
         label.prepend(el('span',pad(i+1),'num'));
         section.append(label,m.body);
         paper.append(section);
@@ -551,7 +562,7 @@
 
   const host=el('div');
   host.id='gpt-export-local';
-  host.dataset.exportVersion='1.1.0';
+  host.dataset.exportVersion='1.1.1';
   const hostCSS='all:initial!important;display:block!important;position:fixed!important;right:16px!important;bottom:clamp(88px,16vh,188px)!important;z-index:2147483600!important;color-scheme:light!important';
   // Some page initializers hide extra body children. Restore only our own host.
   function ensureMounted() {
@@ -616,11 +627,11 @@
   head.append(el('strong','导出对话'),close);
   const actions=el('div',null,'actions'),choices=el('div',null,'list'),status=el('div','','status'),formats=el('div',null,'formats');
   status.setAttribute('role','status');
-  const identity=el('label',null,'identity'),hideBrand=el('input');
-  hideBrand.type='checkbox'; hideBrand.checked=true;
-  identity.append(hideBrand,el('span','隐藏 ChatGPT 标识（页眉和回答署名）'));
-  hideBrand.onchange=()=>{
-    if (nameInput.value===defaultTitle(!hideBrand.checked)) nameInput.value=defaultTitle(hideBrand.checked);
+  const identity=el('label',null,'identity'),documentMode=el('input');
+  documentMode.type='checkbox'; documentMode.checked=true;
+  identity.append(documentMode,el('span','文档模式（隐藏消息数、编号和署名）'));
+  documentMode.onchange=()=>{
+    if (nameInput.value===defaultTitle(!documentMode.checked)) nameInput.value=defaultTitle(documentMode.checked);
   };
   const selected=()=>list.filter(m=>m.check.checked);
   function update() {
@@ -642,7 +653,7 @@
   function openPanel() {
     ensureMounted();
     if(busy) return;
-    path=location.pathname; nameInput.value=defaultTitle(hideBrand.checked);
+    path=location.pathname; nameInput.value=defaultTitle(documentMode.checked);
     setList(collect()); panel.hidden=false; launch.hidden=true;
   }
   function closePanel() {
@@ -666,23 +677,23 @@
     }
   }
   async function save(type) {
-    const chosen=selected(),hide=hideBrand.checked,name=nameInput.value.trim()||defaultTitle(hide);
+    const chosen=selected(),docMode=documentMode.checked,name=nameInput.value.trim()||defaultTitle(docMode);
     if(!chosen.length) return;
     status.textContent='正在整理 '+chosen.length+' 条消息…';
     const {out,missing}=await prepare(chosen,type==='md');
     const warn=missing ? ' · '+missing+' 张图片无法嵌入，已标注' : '';
     guard();
     let blob,ext=type;
-    if(type==='md') blob=new Blob([markdown(out,name,hide)],{type:'text/markdown;charset=utf-8'});
+    if(type==='md') blob=new Blob([markdown(out,name,docMode)],{type:'text/markdown;charset=utf-8'});
     else {
-      const {frame,paper}=await sheet(out,name,hide);
+      const {frame,paper}=await sheet(out,name,docMode);
       let printing=false;
       try {
         guard();
         if (type==='print') {
           const win=frame.contentWindow;
           win.addEventListener('afterprint',()=>setTimeout(()=>frame.remove(),500),{once:true});
-          status.textContent='请选择“另存为 PDF”'+(hide?'，并关闭浏览器的“页眉和页脚”':'')+warn;
+          status.textContent='请选择“另存为 PDF”'+(docMode?'，并关闭浏览器的“页眉和页脚”':'')+warn;
           win.print(); printing=true;
           setTimeout(()=>frame.remove(),180000);
           return;
@@ -701,7 +712,7 @@
   }
   actions.append(button('全选',()=>choose(()=>true)),button('清空',()=>choose(()=>false)),button('仅回答',()=>choose(m=>m.role==='assistant')),button('滚动收集',()=>run(async()=>{const data=await scan();guard();setList(data);})));
   for (const [label,type] of [['PDF','pdf'],['Markdown','md'],['PNG 长图','png']]) formats.append(button(label,()=>run(()=>save(type))));
-  panel.append(head,nameInput,actions,choices,identity,status,formats,button('打印 / 另存为可复制文字的 PDF',()=>run(()=>save('print')),'print'),el('div','默认读取页面已加载的消息。长对话可先滚动收集，再核对首尾。高清 PDF 为图片版，超长 PNG 会分段打包。隐藏标识不改动对话正文。','note'));
+  panel.append(head,nameInput,actions,choices,identity,status,formats,button('打印 / 另存为可复制文字的 PDF',()=>run(()=>save('print')),'print'),el('div','长对话可先滚动收集，再核对首尾。文档模式会按顺序合并所选正文，取消勾选可保留对话样式。高清 PDF 为图片版，超长 PNG 会分段打包。','note'));
   root.append(launch,panel); ensureMounted();
   document.addEventListener('keydown',e=>{
     if(e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code==='KeyE' && !e.repeat) {
