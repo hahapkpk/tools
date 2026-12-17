@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-17T05:56:27+00:00",
+  "updated_at_utc": "2026-12-17T13:11:17+00:00",
   "channel_count": 32,
   "stream_count": 39,
   "priority_channels": {
@@ -100,8 +100,8 @@
       "unverified_fallback": 1
     },
     "山东卫视": {
-      "verified": 0,
-      "unverified_fallback": 1
+      "verified": 1,
+      "unverified_fallback": 0
     },
     "安徽卫视": {
       "verified": 0,
@@ -133,16 +133,15 @@
     }
   },
   "verification": {
-    "verified_entries": 3,
-    "unverified_fallback_entries": 36,
-    "rejected_candidates": 205,
-    "candidate_urls": 208,
+    "verified_entries": 4,
+    "unverified_fallback_entries": 35,
+    "rejected_candidates": 200,
+    "candidate_urls": 204,
     "rejected_reasons": {
-      "fetch_error": 90,
-      "segment_failed": 52,
-      "slow": 52,
-      "high_latency": 3,
-      "short_sample": 3,
+      "fetch_error": 89,
+      "segment_failed": 54,
+      "slow": 46,
+      "short_sample": 6,
       "http_404": 2,
       "http_502": 1,
       "http_500": 1,
@@ -155,12 +154,12 @@
   "sources": [
     {
       "source": "OrangeWay520",
-      "downloaded": 415,
+      "downloaded": 412,
       "status": "ok"
     },
     {
       "source": "Lightconer",
-      "downloaded": 523,
+      "downloaded": 520,
       "status": "ok"
     },
     {
