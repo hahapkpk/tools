@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ChatGPT 对话导出 · PDF / Markdown / PNG
 // @namespace    https://github.com/hahapkpk/tools
-// @version      1.0.0
+// @version      1.0.1
 // @description  在本机整理已加载的对话，支持逐条选择、滚动收集、长图和分页 PDF。
 // @match        https://chatgpt.com/*
 // @match        https://chat.openai.com/*
@@ -501,7 +501,19 @@
 
   const host=el('div');
   host.id='gpt-export-local';
-  host.style.cssText='all:initial!important;position:fixed!important;right:16px!important;bottom:clamp(88px,16vh,188px)!important;z-index:2147483600!important;color-scheme:light!important';
+  host.dataset.exportVersion='1.0.1';
+  const hostCSS='all:initial!important;display:block!important;position:fixed!important;right:16px!important;bottom:clamp(88px,16vh,188px)!important;z-index:2147483600!important;color-scheme:light!important';
+  // Some page initializers hide extra body children. Restore only our own host.
+  function ensureMounted() {
+    const mount=document.getElementById('root') || document.body;
+    if (!mount) return;
+    if (!host.isConnected || host.hidden || host.style.display==='none' ||
+        host.style.height==='0px' || host.style.visibility==='hidden') {
+      host.removeAttribute('hidden');
+      host.style.cssText=hostCSS;
+      if (host.parentElement!==mount) mount.append(host);
+    }
+  }
   const root=host.attachShadow({mode:'closed'});
   root.append(el('style',`
     *{box-sizing:border-box;font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;color:inherit}
@@ -510,8 +522,9 @@
     button:hover{background:#eff7f5;border-color:#91c6bb}
     button:disabled{cursor:default;opacity:.48}
     button:focus-visible,input:focus-visible{outline:2px solid #0a8878;outline-offset:2px}
-    .launch{border-radius:30px;box-shadow:0 2px 10px #0b24251a;padding:9px 14px}
-    .launch:before{content:"↓";font:bold 19px/18px sans-serif;color:#007761}
+    .launch{border-radius:30px;background:#087766;color:white;border:1px solid #ffffffa6;box-shadow:0 3px 14px #0b242535;padding:9px 14px}
+    .launch:hover{background:#055d50}
+    .launch:before{content:"↓";font:bold 19px/18px sans-serif}
     .panel{color:#1b3033;background:white;box-shadow:0 12px 54px #061e2530;border:1px solid #dce4e4;border-radius:18px;padding:18px;display:flex;flex-direction:column;gap:12px;width:min(390px,calc(100vw - 24px));max-height:calc(100dvh - 125px);position:fixed;right:14px;bottom:92px;overflow:auto;text-align:left}
     header,.actions,.formats{display:flex;align-items:center;gap:7px}
     header{justify-content:space-between}
@@ -543,7 +556,7 @@
   }
   let list=[],cancel=false,busy=false,path='';
   const launch=button('导出',openPanel,'launch');
-  launch.title='导出 ChatGPT 对话';
+  launch.title='导出 ChatGPT 对话 (Alt + Shift + E)';
   launch.setAttribute('aria-label','导出');
   const panel=el('section',null,'panel'), head=el('header'),nameInput=el('input',null,'name');
   panel.hidden=true; panel.setAttribute('aria-label','导出对话');
@@ -570,6 +583,7 @@
   }
   function choose(fn) { list.forEach((m,i)=>m.check.checked=fn(m,i)); update(); }
   function openPanel() {
+    ensureMounted();
     if(busy) return;
     path=location.pathname; nameInput.value=title();
     setList(collect()); panel.hidden=false; launch.hidden=true;
@@ -631,8 +645,17 @@
   actions.append(button('全选',()=>choose(()=>true)),button('清空',()=>choose(()=>false)),button('仅回答',()=>choose(m=>m.role==='assistant')),button('滚动收集',()=>run(async()=>{const data=await scan();guard();setList(data);})));
   for (const [label,type] of [['PDF','pdf'],['Markdown','md'],['PNG 长图','png']]) formats.append(button(label,()=>run(()=>save(type))));
   panel.append(head,nameInput,actions,choices,status,formats,button('打印 / 另存为可复制文字的 PDF',()=>run(()=>save('print')),'print'),el('div','默认读取页面已加载的消息。长对话可先滚动收集，再核对首尾。直接下载的 PDF 为图片版，超长 PNG 会分段打包。','note'));
-  root.append(launch,panel); document.body.append(host);
+  root.append(launch,panel); ensureMounted();
+  document.addEventListener('keydown',e=>{
+    if(e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code==='KeyE' && !e.repeat) {
+      e.preventDefault();
+      openPanel();
+    }
+  },true);
   root.addEventListener('keydown',e=>{ if(e.key==='Escape') closePanel(); e.stopPropagation(); });
   if(typeof GM_registerMenuCommand==='function') GM_registerMenuCommand('导出当前对话',openPanel);
-  setInterval(()=>{ if(!panel.hidden && path!==location.pathname) closePanel(); },800);
+  setInterval(()=>{
+    ensureMounted();
+    if(!panel.hidden && path!==location.pathname) closePanel();
+  },800);
 })();
