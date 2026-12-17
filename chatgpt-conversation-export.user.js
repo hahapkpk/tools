@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ChatGPT 对话导出 · PDF / Markdown / PNG
 // @namespace    https://github.com/hahapkpk/tools
-// @version      1.0.1
+// @version      1.1.0
 // @description  在本机整理已加载的对话，支持逐条选择、滚动收集、长图和分页 PDF。
 // @match        https://chatgpt.com/*
 // @match        https://chat.openai.com/*
@@ -22,10 +22,11 @@
     if (cls) e.className = cls;
     return e;
   }
-  const title = () => (document.title.replace(/^ChatGPT\s*[-–—|:：]\s*|\s*[-–—|]\s*ChatGPT$/gi, '').trim() || 'ChatGPT 对话').slice(0, 150);
-  const roleName = r => r === 'user' ? '我' : 'ChatGPT';
+  const title = () => (document.title.replace(/^ChatGPT\s*[-–—|:：]\s*|\s*[-–—|]\s*ChatGPT$/gi, '').trim() || '对话记录').slice(0, 150);
+  const roleName = (r,hide=false) => r === 'user' ? '我' : hide ? '回答' : 'ChatGPT';
+  const defaultTitle = hide => hide ? title().replace(/ChatGPT/ig,'').replace(/^[\s|—–:：-]+|[\s|—–:：-]+$/g,'') || '对话记录' : title();
   const pad = n => String(n).padStart(2, '0');
-  const safeFile = s => s.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 90).trim().replace(/[. ]+$/, '') || 'ChatGPT';
+  const safeFile = s => s.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 90).trim().replace(/[. ]+$/, '') || '对话记录';
   const clean = s => s.replace(/\u200b/g, '').replace(/\u00a0/g, ' ');
   const tick = String.fromCharCode(96);
   function link(raw) {
@@ -184,7 +185,7 @@
     } finally { if (location.pathname === path && sc.isConnected) jump(start); }
   }
 
-  function markdown(messages, name) {
+  function markdown(messages, name, hide) {
     const refs = [];
     const escape = s => s.replace(/([\\`*_[\]<>~])/g,'\\$1').replace(/^(\s*)([#>+-]|\d+\.)(?=\s)/gm,'$1\\$2');
     const fence = (s,min) => tick.repeat(Math.max(min,...Array.from(s.matchAll(/`+/g),m=>m[0].length+1)));
@@ -204,7 +205,7 @@
       if (n.className === 'math') return tag === 'div' ? block(n.textContent) : n.textContent;
       if (tag === 'img') {
         if (!n.src) return escape('['+n.alt+']');
-        const id = 'gpt-image-'+(refs.length+1);
+        const id = 'figure-'+(refs.length+1);
         refs.push('['+id+']: '+n.src);
         return block('!['+escape(n.alt)+']['+id+']');
       }
@@ -246,7 +247,7 @@
         return line.trim() || !i || arr[i-1].trim();
       }).join('\n').trim();
     }
-    const parts = messages.map(m=>'## '+roleName(m.role)+'\n\n'+compact(md(m.body)));
+    const parts = messages.map(m=>'## '+roleName(m.role,hide)+'\n\n'+compact(md(m.body)));
     return '# '+escape(name)+'\n\n'+parts.concat(refs).join('\n\n')+'\n';
   }
 
@@ -261,7 +262,10 @@
   }
   const svgUrl = xml => 'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(xml);
   const serialize = e => new XMLSerializer().serializeToString(e);
-  async function snapshot(src) {
+  // SVG images with percentage dimensions often report a tiny 300x150
+  // fallback viewport. Keep their vectors in an image context until painting.
+  async function snapshot(src, target, markdownOnly) {
+    let vector = src.localName === 'svg' || /^data:image\/svg\+xml[;,]/i.test(src.currentSrc || src.src || '');
     let w = src.naturalWidth || src.width, h = src.naturalHeight || src.height;
     if (src.localName === 'svg') {
       const svg = src.cloneNode(true);
@@ -273,7 +277,8 @@
       }
       const box = src.viewBox?.baseVal;
       const sw = box?.width || src.clientWidth || 600, sh = box?.height || src.clientHeight || 360;
-      const ratio = Math.min(2,1920/Math.max(sw,sh));
+      if (!box?.width) svg.setAttribute('viewBox','0 0 '+sw+' '+sh);
+      const ratio = Math.min(2400/sw,3000/sh);
       w = Math.max(1,Math.round(sw*ratio));
       h = Math.max(1,Math.round(sh*ratio));
       svg.setAttribute('width',w); svg.setAttribute('height',h);
@@ -283,15 +288,21 @@
       w = src.naturalWidth; h = src.naturalHeight;
     }
     if (!w || !h) throw Error('无图像');
-    const scale = Math.min(1,1920/Math.max(w,h));
+    if (vector) {
+      target.className = 'diagram';
+      if (!markdownOnly) return src.currentSrc || src.src;
+    }
+    const scale = Math.min(vector ? Infinity : 1,2400/w,3000/h);
     const c = el('canvas');
     c.width = Math.max(1,Math.round(w*scale)); c.height = Math.max(1,Math.round(h*scale));
     const ctx = c.getContext('2d');
     ctx.fillStyle = 'white'; ctx.fillRect(0,0,c.width,c.height);
     ctx.drawImage(src,0,0,c.width,c.height);
-    return c.toDataURL(src.localName === 'img' && w*h>800000 ? 'image/jpeg' : 'image/png',.94);
+    const data=c.toDataURL('image/png');
+    c.width=1;
+    return data;
   }
-  async function prepare(items) {
+  async function prepare(items,markdownOnly=false) {
     let missing = 0;
     const out = [];
     for (const m of items) {
@@ -300,7 +311,7 @@
       let i = 0;
       for (const img of all(body,'img')) {
         const source = media.get(originals[i++]);
-        try { img.src = await snapshot(source); }
+        try { img.src = await snapshot(source,img,markdownOnly); }
         catch { missing++; img.replaceWith(el('span','〔'+img.alt+' · 图片未能嵌入〕','fallback')); }
       }
       out.push({role:m.role,body});
@@ -337,11 +348,12 @@
     th,td{border:1px solid #cad9de;padding:8px 10px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
     th{background:#e9f4f1}td>p,th>p{margin:0}tr,img{break-inside:avoid}
     img{display:block;max-width:100%;max-height:820px;object-fit:contain;margin:12px auto}
+    img.diagram{width:100%;height:auto}
     .fallback{color:#865811;font-size:14px}hr{border:0;border-top:1px solid #d8e3e3}
     @page{size:A4;margin:15mm}
     @media print{.paper{width:100%;padding:0;font-size:15px}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}img{max-height:230mm}}
   `;
-  async function sheet(items,name) {
+  async function sheet(items,name,hide) {
     const frame = el('iframe');
     frame.setAttribute('aria-hidden','true');
     frame.style.cssText='position:fixed;top:0;left:-12000px;width:808px;height:900px;border:0;pointer-events:none';
@@ -351,10 +363,10 @@
       doc.title = name;
       doc.head.append(el('style',sheetCSS));
       const paper = el('div',null,'paper');
-      paper.append(el('div','CHATGPT   /   '+items.length+' 条消息','kicker'),el('div',name,'title'));
+      paper.append(el('div',(hide ? '' : 'CHATGPT   /   ')+items.length+' 条消息','kicker'),el('div',name,'title'));
       items.forEach((m,i)=>{
         const section = el('div',null,'msg '+m.role);
-        const label = el('div',roleName(m.role),'speaker');
+        const label = el('div',roleName(m.role,hide),'speaker');
         label.prepend(el('span',pad(i+1),'num'));
         section.append(label,m.body);
         paper.append(section);
@@ -405,16 +417,34 @@
     }
     return cuts;
   }
-  function painter(paper) {
-    const xml = serialize(paper);
+  function painter(paper, factor=2) {
+    // Lay out images once. Draw them at the output scale, outside foreignObject,
+    // so large diagrams stay sharp and are not re-encoded on every page.
+    const copy=paper.cloneNode(true), originals=all(paper,'img');
+    const figures=all(copy,'img').map((node,i)=>{
+      const src=originals[i], rect=src.getBoundingClientRect();
+      const placeholder=el('div');
+      placeholder.style.cssText='margin:12px auto;width:'+rect.width+'px;height:'+rect.height+'px';
+      node.replaceWith(placeholder);
+      return {src,rect};
+    });
+    const xml=serialize(copy);
     return async (y,h) => {
-      const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="'+W+'" height="'+h+'"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml" style="transform:translateY(-'+y+'px)"><style>'+sheetCSS+'</style>'+xml+'</div></foreignObject></svg>';
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="'+W*factor+'" height="'+h*factor+'" viewBox="0 0 '+W+' '+h+'"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml" style="transform:translateY(-'+y+'px)"><style>'+sheetCSS+'</style>'+xml+'</div></foreignObject></svg>';
       const img = await decode(svgUrl(svg));
       const c = el('canvas');
-      c.width=W*2; c.height=h*2;
+      c.width=W*factor; c.height=h*factor;
       const ctx=c.getContext('2d');
       ctx.fillStyle='white'; ctx.fillRect(0,0,c.width,c.height);
-      ctx.drawImage(img,0,0,c.width,c.height);
+      ctx.drawImage(img,0,0);
+      ctx.imageSmoothingQuality='high';
+      for (const {src,rect:r} of figures) {
+        if (r.bottom<=y || r.top>=y+h || !r.width || !r.height) continue;
+        const scale=Math.min(r.width/src.naturalWidth,r.height/src.naturalHeight);
+        const w=src.naturalWidth*scale,hImage=src.naturalHeight*scale;
+        ctx.drawImage(src,Math.round((r.left+(r.width-w)/2)*factor),
+          Math.round((r.top-y+(r.height-hImage)/2)*factor),Math.round(w*factor),Math.round(hImage*factor));
+      }
       return c;
     };
   }
@@ -424,11 +454,31 @@
     canvas.toBlob(b=>b ? resolve(b) : reject(Error('图像过大，请减少勾选的消息。')),type,.95);
   });
 
-  // Minimal image-only PDF 1.4. Keep JPEG data as blobs instead of base64.
+  // PDF FlateDecode expects RGB scanlines. Strip alpha in small strips
+  // to keep memory bounded even for a full A4 page at 3x.
+  async function encodePage(canvas) {
+    if (typeof CompressionStream !== 'function') {
+      return {data:await encode(canvas,'image/jpeg'),filter:'DCTDecode'};
+    }
+    const stream=new CompressionStream('deflate'), writer=stream.writable.getWriter();
+    const result=new Response(stream.readable).blob();
+    const ctx=canvas.getContext('2d'), w=canvas.width;
+    for(let y=0;y<canvas.height;y+=128) {
+      const rows=Math.min(128,canvas.height-y);
+      const rgba=ctx.getImageData(0,y,w,rows).data, rgb=new Uint8Array(w*rows*3);
+      for(let i=0,j=0;i<rgba.length;i+=4) {
+        rgb[j++]=rgba[i]; rgb[j++]=rgba[i+1]; rgb[j++]=rgba[i+2];
+      }
+      await writer.write(rgb);
+    }
+    await writer.close();
+    return {data:await result,filter:'FlateDecode'};
+  }
+
   async function pdf(paper,progress) {
     const pageWidth=595.28,pageHeight=841.89,scale=(pageWidth-36)/W;
     const cuts=pages(paper,Math.floor((pageHeight-64)/scale));
-    const draw=painter(paper);
+    const draw=painter(paper,3);
     const parts=[], offsets=[0];
     let pos=0;
     const push=b=>{ if(typeof b==='string') b=bytes(b); parts.push(b); pos+=b.size??b.length; };
@@ -444,10 +494,10 @@
     obj(3,'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
     for (const [i,[y,h]] of cuts.entries()) {
       progress(i,cuts.length);
-      const c=await draw(y,h), jpg=await encode(c,'image/jpeg');
+      const c=await draw(y,h), {data,filter}=await encodePage(c);
       const id=i*3+4, ht=(h*scale).toFixed(3);
       obj(id,'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+pageWidth+' '+pageHeight+'] /Resources << /XObject << /Im '+(id+1)+' 0 R >> /Font << /F1 3 0 R >> >> /Contents '+(id+2)+' 0 R >>');
-      obj(id+1,'<< /Type /XObject /Subtype /Image /Width '+c.width+' /Height '+c.height+' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '+jpg.size+' >>',jpg);
+      obj(id+1,'<< /Type /XObject /Subtype /Image /Width '+c.width+' /Height '+c.height+' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /'+filter+' /Length '+data.size+' >>',data);
       c.width=1;
       const stream=bytes('q '+(pageWidth-36)+' 0 0 '+ht+' 18 '+(pageHeight-24-Number(ht)).toFixed(3)+' cm /Im Do Q\nBT /F1 9 Tf 0.36 0.43 0.46 rg 495 18 Td ('+(i+1)+' / '+cuts.length+') Tj ET');
       obj(id+2,'<< /Length '+stream.length+' >>',stream);
@@ -471,7 +521,7 @@
     const now=new Date(),time=(now.getHours()<<11)|(now.getMinutes()<<5)|(now.getSeconds()>>1);
     const date=((now.getFullYear()-1980)<<9)|((now.getMonth()+1)<<5)|now.getDate();
     for(const [i,img] of images.entries()) {
-      const name=bytes('ChatGPT-'+String(i+1).padStart(3,'0')+'.png');
+      const name=bytes('Page-'+String(i+1).padStart(3,'0')+'.png');
       let crc=-1;
       for(const b of new Uint8Array(await img.arrayBuffer())) crc=(crc>>>8)^table[(crc^b)&255];
       const common=le([20,2],[0,2],[0,2],[time,2],[date,2],[~crc,4],[img.size,4],[img.size,4],[name.length,2],[0,2]);
@@ -501,7 +551,7 @@
 
   const host=el('div');
   host.id='gpt-export-local';
-  host.dataset.exportVersion='1.0.1';
+  host.dataset.exportVersion='1.1.0';
   const hostCSS='all:initial!important;display:block!important;position:fixed!important;right:16px!important;bottom:clamp(88px,16vh,188px)!important;z-index:2147483600!important;color-scheme:light!important';
   // Some page initializers hide extra body children. Restore only our own host.
   function ensureMounted() {
@@ -545,6 +595,7 @@
     .formats button{flex:1;padding:10px 5px}
     .formats button:first-child{background:#087766;border-color:#087766;color:white}
     .formats button:first-child:hover{background:#065c50}
+    .identity{padding:0 2px;font-size:13px;line-height:22px}
     .note,.status{color:#627577;font-size:12px;line-height:1.6}
     .status{font-size:13px;color:#36595a}
     .print{align-self:center}
@@ -565,6 +616,12 @@
   head.append(el('strong','导出对话'),close);
   const actions=el('div',null,'actions'),choices=el('div',null,'list'),status=el('div','','status'),formats=el('div',null,'formats');
   status.setAttribute('role','status');
+  const identity=el('label',null,'identity'),hideBrand=el('input');
+  hideBrand.type='checkbox'; hideBrand.checked=true;
+  identity.append(hideBrand,el('span','隐藏 ChatGPT 标识（页眉和回答署名）'));
+  hideBrand.onchange=()=>{
+    if (nameInput.value===defaultTitle(!hideBrand.checked)) nameInput.value=defaultTitle(hideBrand.checked);
+  };
   const selected=()=>list.filter(m=>m.check.checked);
   function update() {
     const count=selected().length;
@@ -585,7 +642,7 @@
   function openPanel() {
     ensureMounted();
     if(busy) return;
-    path=location.pathname; nameInput.value=title();
+    path=location.pathname; nameInput.value=defaultTitle(hideBrand.checked);
     setList(collect()); panel.hidden=false; launch.hidden=true;
   }
   function closePanel() {
@@ -609,23 +666,23 @@
     }
   }
   async function save(type) {
-    const chosen=selected(),name=nameInput.value.trim()||title();
+    const chosen=selected(),hide=hideBrand.checked,name=nameInput.value.trim()||defaultTitle(hide);
     if(!chosen.length) return;
     status.textContent='正在整理 '+chosen.length+' 条消息…';
-    const {out,missing}=await prepare(chosen);
+    const {out,missing}=await prepare(chosen,type==='md');
     const warn=missing ? ' · '+missing+' 张图片无法嵌入，已标注' : '';
     guard();
     let blob,ext=type;
-    if(type==='md') blob=new Blob([markdown(out,name)],{type:'text/markdown;charset=utf-8'});
+    if(type==='md') blob=new Blob([markdown(out,name,hide)],{type:'text/markdown;charset=utf-8'});
     else {
-      const {frame,paper}=await sheet(out,name);
+      const {frame,paper}=await sheet(out,name,hide);
       let printing=false;
       try {
         guard();
         if (type==='print') {
           const win=frame.contentWindow;
           win.addEventListener('afterprint',()=>setTimeout(()=>frame.remove(),500),{once:true});
-          status.textContent='请在打印窗口中选择“另存为 PDF”'+warn;
+          status.textContent='请选择“另存为 PDF”'+(hide?'，并关闭浏览器的“页眉和页脚”':'')+warn;
           win.print(); printing=true;
           setTimeout(()=>frame.remove(),180000);
           return;
@@ -644,7 +701,7 @@
   }
   actions.append(button('全选',()=>choose(()=>true)),button('清空',()=>choose(()=>false)),button('仅回答',()=>choose(m=>m.role==='assistant')),button('滚动收集',()=>run(async()=>{const data=await scan();guard();setList(data);})));
   for (const [label,type] of [['PDF','pdf'],['Markdown','md'],['PNG 长图','png']]) formats.append(button(label,()=>run(()=>save(type))));
-  panel.append(head,nameInput,actions,choices,status,formats,button('打印 / 另存为可复制文字的 PDF',()=>run(()=>save('print')),'print'),el('div','默认读取页面已加载的消息。长对话可先滚动收集，再核对首尾。直接下载的 PDF 为图片版，超长 PNG 会分段打包。','note'));
+  panel.append(head,nameInput,actions,choices,identity,status,formats,button('打印 / 另存为可复制文字的 PDF',()=>run(()=>save('print')),'print'),el('div','默认读取页面已加载的消息。长对话可先滚动收集，再核对首尾。高清 PDF 为图片版，超长 PNG 会分段打包。隐藏标识不改动对话正文。','note'));
   root.append(launch,panel); ensureMounted();
   document.addEventListener('keydown',e=>{
     if(e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code==='KeyE' && !e.repeat) {
