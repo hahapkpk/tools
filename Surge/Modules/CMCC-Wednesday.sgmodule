@@ -1,5 +1,5 @@
 #!name=移动周三充值
-#!desc=Surge iOS 6 · CMCC-Wednesday
+#!desc=与移动签到共用登录态。首次使用请先启用移动签到并进入签到页。
 
 [MITM]
 hostname = %APPEND% wx.10086.cn
@@ -7,4 +7,3 @@ hostname = %APPEND% wx.10086.cn
 [Script]
 移动周三充值 = type=cron, cronexp="*/30 6-11 * * *", timeout=300, script-path=https://raw.githubusercontent.com/hahapkpk/tools/main/Surge/Scripts/cmcc-wedrecharge.js, argument=node=DIRECT
 移动周三充值手动 = type=generic, timeout=300, script-path=https://raw.githubusercontent.com/hahapkpk/tools/main/Surge/Scripts/cmcc-wedrecharge.js, argument=node=DIRECT
-CMCC-Wednesday-3 = type=http-request, pattern=^https?://wx\.10086\.cn/qwhdsso/appTokenLogin, requires-body=true, timeout=20, script-path=https://raw.githubusercontent.com/hahapkpk/tools/main/Surge/Scripts/cmcc-capture.js

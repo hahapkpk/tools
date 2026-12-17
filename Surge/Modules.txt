@@ -1,0 +1,41 @@
+Surge iOS 6 · v4 独立模块
+在 Surge 模块页从 URL 逐个安装。仅配合已去除内嵌插件的主配置使用。
+
+01  Siri大模型
+https://raw.githubusercontent.com/hahapkpk/tools/main/Surge/Modules/SiriLLM.sgmodule
+
+02  ScriptHub
+https://raw.githubusercontent.com/hahapkpk/tools/main/Surge/Modules/ScriptHub.sgmodule
+
+03  Sub-Store
+https://raw.githubusercontent.com/hahapkpk/tools/main/Surge/Modules/SubStore.sgmodule
+
+04  墨迹天气
+https://raw.githubusercontent.com/hahapkpk/tools/main/Surge/Modules/Moji.sgmodule
+
+05  小蚁智能
+https://raw.githubusercontent.com/hahapkpk/tools/main/Surge/Modules/YiHome.sgmodule
+
+06  移动签到
+https://raw.githubusercontent.com/hahapkpk/tools/main/Surge/Modules/CMCC.sgmodule
+
+07  移动周三充值
+https://raw.githubusercontent.com/hahapkpk/tools/main/Surge/Modules/CMCC-Wednesday.sgmodule
+
+08  哔哩哔哩
+https://raw.githubusercontent.com/hahapkpk/tools/main/Surge/Modules/Bilibili.sgmodule
+
+09  Telegram分流
+https://raw.githubusercontent.com/hahapkpk/tools/main/Surge/Modules/Telegram.sgmodule
+
+10  测网速
+https://raw.githubusercontent.com/hahapkpk/tools/main/Surge/Modules/SpeedTest.sgmodule
+
+11  网易云音乐
+https://raw.githubusercontent.com/hahapkpk/tools/main/Surge/Modules/Netease.sgmodule
+
+12  微博
+https://raw.githubusercontent.com/hahapkpk/tools/main/Surge/Modules/Weibo.sgmodule
+
+13  知乎
+https://raw.githubusercontent.com/hahapkpk/tools/main/Surge/Modules/Zhihu.sgmodule
