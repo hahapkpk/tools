@@ -1,5 +1,9 @@
-#!name=OpenBot分流
-#!desc=Surge iOS 6 · OpenBot-Split
+#!name=OpenBot 日本线路 C · 信令代理 + 媒体直连
+#!desc=信令、网页和 API 使用所选策略。STUN、TURN 直连。请关闭 OpenBot A、B 版。
+#!author=hahapkpk
+#!arguments=policy:Global
+#!arguments-desc=policy 填主配置中已有的策略组名。默认 Global，固定日本出口填 Japan。
+#!homepage=https://github.com/hahapkpk/tools/tree/main/Surge
 
 [Rule]
 DOMAIN,turn-jp.openbot.run,DIRECT
@@ -8,21 +12,22 @@ DOMAIN,turn-us.openbot.run,DIRECT
 DOMAIN,turn-au.openbot.run,DIRECT
 DOMAIN,turn.openbot.run,DIRECT
 DOMAIN,stun.openbot.run,DIRECT
-DOMAIN,signal-jp.openbot.run,Global
-DOMAIN,signal-sg.openbot.run,Global
-DOMAIN,signal-us.openbot.run,Global
-DOMAIN,signal-au.openbot.run,Global
-DOMAIN,signal.openbot.run,Global
-DOMAIN-SUFFIX,openbot.run,Global
-DOMAIN-SUFFIX,openbot.site,Global
+DOMAIN,signal-jp.openbot.run,{{{policy}}}
+DOMAIN,signal-sg.openbot.run,{{{policy}}}
+DOMAIN,signal-us.openbot.run,{{{policy}}}
+DOMAIN,signal-au.openbot.run,{{{policy}}}
+DOMAIN,signal.openbot.run,{{{policy}}}
+DOMAIN-SUFFIX,openbot.run,{{{policy}}}
+DOMAIN-SUFFIX,openbot.site,{{{policy}}}
 IP-CIDR,23.81.40.73/32,DIRECT,no-resolve
 IP-CIDR,172.255.212.149/32,DIRECT,no-resolve
 IP-CIDR,23.106.44.143/32,DIRECT,no-resolve
 IP-CIDR,23.106.243.56/32,DIRECT,no-resolve
 IP-CIDR,95.216.243.233/32,DIRECT,no-resolve
 IP-CIDR,65.109.88.58/32,DIRECT,no-resolve
-IP-CIDR,172.67.136.14/32,Global,no-resolve
-IP-CIDR,104.21.46.68/32,Global,no-resolve
+# 以下两个 Cloudflare 共享 IP 也可能匹配其他网站。
+IP-CIDR,172.67.136.14/32,{{{policy}}},no-resolve
+IP-CIDR,104.21.46.68/32,{{{policy}}},no-resolve
 IP-CIDR,111.46.161.0/24,DIRECT,no-resolve
 IP-CIDR,36.155.215.118/32,DIRECT,no-resolve
 
