@@ -3,35 +3,21 @@
 
 [Rule]
 DOMAIN,adlaunch.moji.com,DIRECT
-DOMAIN,ztoken.uyunad.com,REJECT
-DOMAIN,sdk-config.tanx.com,REJECT
-DOMAIN,et.tanx.com,REJECT
-DOMAIN,janapi.jd.com,REJECT
 
 [MITM]
-hostname = %APPEND% *.api.moji.com, tnc*-*.zijieapi.com, dsp-x.jd.com, opehs.tanx.com, img1.360buyimg.com, adlaunch.moji.com, img2.360buyimg.com, ilce.alicdn.com, a1.alibabausercontent.com, content-understand-strategy.sm.cn, cdn.moji.com, image.uczzd.cn, img-x.jd.com, ads.mojicdn.com
+hostname = %APPEND% *.api.moji.com, adlaunch.moji.com, cdn.moji.com, ads.mojicdn.com
 
 [Body Rewrite]
 http-response-jq (?i)^https?:\/\/(?:mcscnf\.api\.moji\.com\/json\/(?:windex\/getTopConfig|mcity\/getMcityBanner)|meqt\.api\.moji\.com\/json\/pinpoint\/home_tips_v2)\/?(?:\?|$) 'def sci: any(.. | strings; contains("气象科普") or contains("天气科普") or contains("冻到冒烟") or . == "科普"); def clean: if type == "array" then map(select(sci|not)) elif sci then null else . end; if type == "object" then (if (.configs|type)=="array" then .configs |= clean else . end) | (if has("banner") then .banner |= clean else . end) | (if has("topPic") then .topPic |= clean else . end) | (if has("midleTips") then .midleTips |= clean else . end) | (if has("tips") and (.tips|type)=="string" and (.tips|sci) then .tips="" else . end) else . end'
-http-response-jq (?i)^https?:\/\/.*api\.moji\.com\/json\/entrance\/list '.entrance_region_res_list |= map(select((.region_name // "") | (contains("banner") or contains("游戏电商") or contains("推广位") or contains("气象科普") or contains("天气科普")) | not))'
+http-response-jq (?i)^https?:\/\/(?:[a-z0-9-]+\.)+api\.moji\.com\/json\/entrance\/list '.entrance_region_res_list |= map(select((.region_name // "") | (contains("banner") or contains("游戏电商") or contains("推广位") or contains("气象科普") or contains("天气科普")) | not))'
 
 [Map Local]
 (?i)^https?:\/\/cdn\.moji\.com\/adlink\/splash(?:\/|\?|$) data-type=text data="" status-code=204
 (?i)^https?:\/\/ads\.mojicdn\.com(?:\/|\?|$) data-type=text data="" status-code=204
 (?i)^https?:\/\/adlaunch\.moji\.com(?:\/|$) data-type=text data="" status-code=204
-(?i)^https:\/\/dsp-x\.jd\.com\/adx\/sdk(?:\?|$) data-type=text data="" status-code=204
-(?i)^https:\/\/opehs\.tanx\.com\/japi(?:\?|$) data-type=text data="" status-code=204
-(?i)^https:\/\/img1\.360buyimg\.com\/pop\/jfs\/ data-type=tiny-gif status-code=200
-(?i)^https:\/\/img2\.360buyimg\.com\/tgx\/jfs\/ data-type=tiny-gif status-code=200
-(?i)^https:\/\/ilce\.alicdn\.com\/minolta\/\d+\/\d+\/ data-type=tiny-gif status-code=200
-(?i)^https:\/\/a1\.alibabausercontent\.com\/prod\/feupload\/user\/7clgu\/[^/?]+\.mp4_\.mp4(?:\?|$) data-type=text data="" status-code=204
-(?i)^https:\/\/content-understand-strategy\.sm\.cn\/hc_antou\/[^?]+\.(?:jpe?g|png|webp)(?:\?|$) data-type=tiny-gif status-code=200
 (?i)^https:\/\/cdn\.moji\.com\/adoss\/[^?]+\.mp4(?:\?|$) data-type=text data="" status-code=204
 (?i)^https:\/\/cdn\.moji\.com\/adoss\/[^?]+\.(?:jpe?g|png|webp)(?:\?|$) data-type=tiny-gif status-code=200
-(?i)^https:\/\/image\.uczzd\.cn\/ data-type=tiny-gif status-code=200
-(?i)^https:\/\/img-x\.jd\.com\/1280_720 data-type=tiny-gif status-code=200
-(?i)^https?:\/\/.*api\.moji\.com\/shortvideo data-type=text data=" " status-code=200
-(?i)^https?:\/\/.*api\.moji\.com\/json\/advertising_goods data-type=text data=" " status-code=200
-(?i)^https?:\/\/.*api\.moji\.com\/forum data-type=text data=" " status-code=200
-(?i)^https?:\/\/.*api\.moji\.com\/user\/dynamic_v\d\/json\/someone_interest data-type=text data=" " status-code=200
-(?i)^https:\/\/tnc.*zijieapi\.com\/get_domains data-type=text data=" " status-code=200
+(?i)^https?:\/\/(?:[a-z0-9-]+\.)+api\.moji\.com\/shortvideo data-type=text data=" " status-code=200
+(?i)^https?:\/\/(?:[a-z0-9-]+\.)+api\.moji\.com\/json\/advertising_goods data-type=text data=" " status-code=200
+(?i)^https?:\/\/(?:[a-z0-9-]+\.)+api\.moji\.com\/forum data-type=text data=" " status-code=200
+(?i)^https?:\/\/(?:[a-z0-9-]+\.)+api\.moji\.com\/user\/dynamic_v\d\/json\/someone_interest data-type=text data=" " status-code=200

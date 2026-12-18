@@ -4,18 +4,15 @@
 # Source https://raw.githubusercontent.com/ifflagged/Romeo/main/Modules/Surge/sooyaaabo/Beta/Bilibili.sgmodule
 
 [Rule]
-DOMAIN,bsbsb.top,DIRECT
-DOMAIN,dns.google,REJECT
 DOMAIN,api.biliapi.com,REJECT
 DOMAIN,app.biliapi.com,REJECT
 DOMAIN,api.biliapi.net,REJECT
 DOMAIN,app.biliapi.net,REJECT
 AND,((DOMAIN-SUFFIX,chat.bilibili.com),(OR,((DOMAIN-KEYWORD,stun),(DOMAIN-KEYWORD,tracker),(DOMAIN-KEYWORD,p2p)))),REJECT
-DEST-PORT,4480,REJECT-NO-DROP
-DEST-PORT,4483,REJECT-NO-DROP
-DEST-PORT,9102,REJECT-NO-DROP
+AND,((DOMAIN-SUFFIX,chat.bilibili.com),(DEST-PORT,4480)),REJECT-NO-DROP
+AND,((DOMAIN-SUFFIX,chat.bilibili.com),(DEST-PORT,4483)),REJECT-NO-DROP
+AND,((DOMAIN-SUFFIX,chat.bilibili.com),(DEST-PORT,9102)),REJECT-NO-DROP
 URL-REGEX,"^http:\/\/upos-sz-static\.bilivideo\.com\/ssaxcode\/\w{2}\/\w{2}\/\w{32}-1-SPLASH",REJECT-TINYGIF
-URL-REGEX,"^http:\/\/[\d\.]+:8000\/v1\/resource\/\w{32}-1-SPLASH",REJECT-TINYGIF
 
 [Header Rewrite]
 http-response ^https://grpc\.biliapi\.net/bilibili\.app\.interface\.v1\.Teenagers/ModeStatus$ header-del "grpc-status"
@@ -26,7 +23,6 @@ http-response (?i)^https:\/\/grpc\.biliapi\.net\/bilibili\.app\.(view\.v1\.View\
 http-response (?i)^https:\/\/grpc\.biliapi\.net\/bilibili\.app\.(view\.v1\.View\/TFInfo|viewunite\.v1\.View\/(PlayPause|ViewEndPage))$ header-add "grpc-status" "0"
 
 [Body Rewrite]
-http-response-jq ^http:\/\/[^?]+\/resolve\?(?:[^#?&]+&)*host= '.dns[]? |= (.ips = [] | .ttl = 86400)'
 http-response-jq ^https:\/\/api\.live\.bilibili\.com\/xlive\/open-interface\/v2\/tracker\/conf\? '.data.domains = ["wss://tracker.chat.bilibili.com"]'
 http-response-jq ^https:\/\/api\.bilibili\.com\/x\/pd-proxy\/tracker\? '.data[][]? = "stun.chat.bilibili.com:3478"'
 http-response-jq (?i)^https:\/\/api\.bilibili\.com\/pgc\/view\/v2\/app\/season\? 'del(.data.payment)'
