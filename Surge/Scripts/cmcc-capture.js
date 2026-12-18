@@ -142,7 +142,7 @@ function captureCookie(cookie) {
   var complete = cookie.indexOf("ticketID=") >= 0;
   if (!existing || complete) {
     $persistentStore.write(cookie, "cmcc_refresh_cookie");
-    $persistentStore.write(cookie, "cmcc_session_token");
+    if (!existing || /(?:^|;\s*)JSESSIONID=/.test(existing)) $persistentStore.write(cookie, "cmcc_session_token");
   }
 }
 
@@ -249,19 +249,19 @@ function main() {
     var headers = $request.headers || {};
     var cookie = headerValue(headers, "cookie");
 
-    captureCookie(cookie);
+    var refresh = /^https:\/\/client\.app\.coc\.10086\.cn\/biz-orange\/DN\/refreshSession(?:\?|$)/.test(url);
+    if (!refresh && !/^https:\/\/wx\.10086\.cn\/(?:qwhdsso\/appTokenLogin|qwhdhub\/api\/mark\/mark\d+\/domark)(?:\?|$)/.test(url)) return $done({});
+    if (refresh) captureCookie(cookie);
 
-    if (url.indexOf("/qwhdsso/appTokenLogin") >= 0) {
+    if (!refresh && /\/qwhdsso\/appTokenLogin$/.test(url.split("?")[0])) {
       captureLogin(url, headers, cookie);
-    } else if (
-      url.indexOf("/biz-orange/DN/refreshSession") >= 0
-    ) {
+    } else if (refresh) {
       captureRefresh(url, headers);
     } else {
       captureMark(url);
     }
   } catch (error) {
-    console.log("[CMCC] capture error: " + error);
+    console.log("[CMCC] capture error");
   }
   $done({});
 }

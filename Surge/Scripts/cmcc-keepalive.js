@@ -1,8 +1,8 @@
 /**
  * 中国移动 App 会话保活（Surge Cron Script）
  *
- * 每小时重放一次 App 自己抓到的 refreshSession 请求，保持 JSESSIONID
- * 会话不过夜失效。请求模板由 cmcc-capture.js 自动保存，不需要手填。
+ * 每小时重放一次 App 自己抓到的 refreshSession 请求，尝试延长 JSESSIONID
+ * 会话，无法解析的响应保留为未确认。请求模板由 cmcc-capture.js 自动保存，不需要手填。
  */
 
 var KEY_REFRESH_URL = "cmcc_refresh_url";
@@ -23,7 +23,7 @@ function writeStore(key, value) {
   try {
     $persistentStore.write(String(value), key);
   } catch (error) {
-    console.log("[CMCC] store write failed: " + error);
+    console.log("[CMCC] store write failed: ");
   }
 }
 
@@ -117,11 +117,31 @@ function alertOnce(title, body) {
   try {
     $notification.post("中国移动签到", title, body);
   } catch (error) {
-    console.log("[CMCC] notification failed: " + error);
+    console.log("[CMCC] notification failed: ");
   }
 }
 
+function validRefreshURL(url) {
+  return /^https:\/\/client\.app\.coc\.10086\.cn\/biz-orange\/DN\/refreshSession(?:\?|$)/.test(url);
+}
+
+// Opaque replies (including the observed 88 and 216 byte bodies) prove nothing.
+function refreshState(status, body) {
+  if (status === 401 || status === 403) return "denied";
+  if (status !== 200) return "transport";
+  var obj;
+  try { obj = JSON.parse(String(body)); } catch (_) { return "unknown"; }
+  if (!obj || typeof obj !== "object") return "unknown";
+  var code = String(obj.code == null ? obj.retCode : obj.code);
+  if (/^(GOTO_LOGIN|NOT_LOGIN|LOGIN_EXPIRED|401)$/.test(code)) return "denied";
+  if (obj.success === false || code === "FAILED") return "failed";
+  if (/^(000000|SUCCESS)$/.test(code) ||
+      (obj.success === true && /^(undefined|0|200)$/.test(code))) return "confirmed";
+  return "unknown";
+}
+
 function main() {
+  if (Number(readStore("cmcc_activity_lease_v2").split(":")[0]) > Date.now()) return $done();
   var argument =
     typeof $argument === "undefined" ? null : $argument;
   var arg = parseArgument(argument);
@@ -130,7 +150,7 @@ function main() {
   var body = readStore(KEY_REFRESH_BODY);
   var xs = readStore(KEY_REFRESH_XS);
   var cookie = readStore(KEY_REFRESH_COOKIE) || readStore(KEY_TOKEN);
-  if (!url || !body || !xs || !cookie) {
+  if (!validRefreshURL(url) || !body || !xs || !cookie) {
     console.log("[CMCC] keepalive skipped: template not captured yet");
     $done();
     return;
@@ -162,20 +182,20 @@ function main() {
       timeout: 20,
       "auto-cookie": false,
       "auto-redirect": false,
-      insecure: true,
+      insecure: false,
       alpn: "h1",
     },
     function (error, response, data) {
       if (error) {
-        console.log("[CMCC] keepalive error: " + error);
+        console.log("[CMCC] keepalive error: ");
         $done();
         return;
       }
       var status = response ? Number(response.status) : 0;
-      var size = data
-        ? Number(data.length || data.byteLength || String(data).length)
-        : 0;
-      if (status === 200 && size > 0 && size < 150) {
+      var state = refreshState(status, data);
+      console.log("[CMCC] keepalive " + state + " HTTP " + status);
+      if (state === "confirmed" || (state === "unknown" && status === 200 &&
+          /(?:^|[,\n]\s*)JSESSIONID=[^;,\s]+/i.test(headerValue(response.headers, "set-cookie")))) {
         var setCookie = headerValue(
           response && response.headers,
           "set-cookie"
@@ -187,26 +207,14 @@ function main() {
           );
           if (merged && merged !== readStore(KEY_REFRESH_COOKIE)) {
             writeStore(KEY_REFRESH_COOKIE, merged);
-            writeStore(KEY_TOKEN, merged);
+            if (/(?:^|;\s*)JSESSIONID=/.test(readStore(KEY_TOKEN))) {
+              writeStore(KEY_TOKEN, merged);
+            }
             console.log("[CMCC] keepalive cookie updated");
           }
         }
-        console.log("[CMCC] keepalive ok");
-      } else {
-        console.log(
-          "[CMCC] keepalive check failed: HTTP " +
-            status +
-            " size " +
-            size
-        );
-        alertOnce(
-          "会话保活失败",
-          "HTTP " +
-            status +
-            "，响应长度 " +
-            size +
-            "。登录态已失效，打开一次中国移动 App 即可刷新；主签到会在 06:00-11:30 的重试窗口自动补签。"
-        );
+      } else if (state === "denied") {
+        alertOnce("保活请求被拒绝", "请检查中国移动 App 登录状态，签到结果以活动页为准。");
       }
       $done();
     }

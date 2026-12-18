@@ -49,50 +49,89 @@ var KEY_FAIL_NOTIFY = "cmcc_checkin_fail_notify";
 var KEY_ATTEMPT_DATE = "cmcc_attempt_date";
 var KEY_ATTEMPT_COUNT = "cmcc_attempt_count";
 var KEY_SIGNED_NOTIFY_DATE = "cmcc_signed_notify_date";
-var MAX_RETRIES = 12;
+// One short-lived lease shared by both activity scripts. Crash recovery after timeout.
+var lease = "";
+var leaseKey = "cmcc_activity_lease_v2";
+var scheduled = false;
+var lastSlot = 11 * 60 + 30;
+var nextKey = KEY_ATTEMPT_COUNT + "_next_v2";
+function startRun() {
+  var args = parseArgument(typeof $argument === "undefined" ? "" : $argument);
+  scheduled = args.scheduled === "1" ||
+    (!args.scheduled && typeof $script !== "undefined" && $script.type === "cron");
+  var now = Date.now();
+  var date = new Date(now);
+  var minute = date.getHours() * 60 + date.getMinutes();
+  if (scheduled && readStore(KEY_ATTEMPT_DATE) === today() && Number(readStore(KEY_ATTEMPT_COUNT)) >= MAX_RETRIES && readStore(nextKey)) return finish();
+  if (scheduled && readStore(KEY_ATTEMPT_DATE) === today() &&
+      minute < lastSlot && Number(readStore(nextKey)) > now) {
+    console.log("[CMCC] retry deferred");
+    return finish();
+  }
+  var expires = Number(readStore(leaseKey).split(":")[0]);
+  if (expires > now && expires <= now + 310000) {
+    console.log("[CMCC] activity busy");
+    return finish();
+  }
+  lease = (now + 310000) + ":" + Math.random();
+  writeStore(leaseKey, lease);
+  if (readStore(leaseKey) !== lease) return finish();
+  main();
+}
+
+var MAX_RETRIES = 5;
 
 var finished = false;
 
 function log(message) {
-  console.log("[CMCC] " + message);
+  // Only fixed event labels may leave the script.
+  var match = /^(login (?:jwt|token) (?:success|failed)|retry attempt \d+\/\d+|result (?:success|failure|already)|FINAL FAIL|RETRY|markstatus GOTO_LOGIN|QWHD_SESSION_TOKEN captured|activity page opened|今日已签到|今日已打卡|refreshSession (?:confirmed|unknown|denied|failed|transport)|[0-5]\/[45] [a-zA-Z]+)/.exec(message);
+  if (match) console.log("[CMCC] " + match[0]);
 }
 
 function finish() {
   if (finished) return;
   finished = true;
+  if (lease && readStore(leaseKey) === lease) writeStore(leaseKey, "");
   $done();
 }
 
 function notify(title, subtitle, body) {
   if (finished) return;
   try {
-    $notification.post(title, subtitle, body);
+    var safe = String(body).replace(/https?:\/\/\S+|[A-Za-z0-9_+/=-]{20,}|\d{11,}/g, "[隐藏]");
+    $notification.post(title, subtitle, safe.slice(0, 240));
   } catch (error) {
     log("notification failed: " + error);
   }
 }
 
 function failureMessage(step, reason, detail) {
-  var message = step + "：" + reason;
-  if (detail) message += "\n" + String(detail).slice(0, 300);
-  return message;
+  var info = String(reason || "") + " " + String(detail || "");
+  var hint = /GOTO_LOGIN|登录状态已过期|需要去登录|缺少|凭据/.test(info) ?
+    "请在中国移动 App 重新登录并打开活动页" :
+    /限流|GWT_LIMITED/.test(info) ? "活动繁忙，稍后再试" :
+    "请检查网络、证书及活动状态";
+  return step + " · " + hint;
 }
 
 function isFinalRetry() {
-  if (Number(readStore(KEY_ATTEMPT_COUNT) || 0) >= MAX_RETRIES) {
-    return true;
-  }
   var now = new Date();
   var minutes = now.getHours() * 60 + now.getMinutes();
-  return minutes >= 11 * 60 + 30 || minutes < 6 * 60;
+  return !scheduled || minutes >= lastSlot || minutes < 360 ||
+    Number(readStore(KEY_ATTEMPT_COUNT)) >= MAX_RETRIES;
 }
 
 function beginAttempt(date) {
+  if (!scheduled) return;
   var count =
-    readStore(KEY_ATTEMPT_DATE) === date
+    readStore(nextKey) && readStore(KEY_ATTEMPT_DATE) === date
       ? Number(readStore(KEY_ATTEMPT_COUNT) || 0)
       : 0;
   count += 1;
+  // 06:00, 06:30, 07:30, 09:30 and the final slot (+10 min for Wednesday).
+  var wait = [30, 60, 120, 120][Math.min(count - 1, 3)];
+  writeStore(nextKey, String(Math.floor(Date.now() / 60000) * 60000 + wait * 60000));
   writeStore(KEY_ATTEMPT_DATE, date);
   writeStore(KEY_ATTEMPT_COUNT, String(count));
   log("retry attempt " + count + "/" + MAX_RETRIES);
@@ -108,9 +147,8 @@ function failNow(step, reason, detail, subtitle) {
   writeStore(KEY_FAIL_NOTIFY, today());
   notify(
     "中国移动签到失败",
-    subtitle || "重试已结束",
-    message +
-      "\n打开一次中国移动 App 刷新登录态后，明天会自动重试。"
+    subtitle || (scheduled ? "重试已结束" : "手动执行失败"),
+    message
   );
   finish();
 }
@@ -143,6 +181,7 @@ function markSigned(date) {
   writeStore(KEY_SIGNED_DATE, date);
   writeStore(KEY_FAIL_NOTIFY, "");
   writeStore(KEY_ATTEMPT_COUNT, "0");
+  writeStore(nextKey, "");
 }
 
 function markClaimed(date) {
@@ -344,13 +383,17 @@ function request(method, options, callback, retried) {
     options["auto-cookie"] = true;
   }
   options["auto-redirect"] = true;
-  options.insecure = true;
+  if (!/^https:\/\/wx\.10086\.cn\//.test(options.url) && !validRefreshURL(options.url)) {
+    return callback("unexpected destination");
+  }
+  options.insecure = false;
+  if (validRefreshURL(options.url)) options["auto-redirect"] = false;
   options.alpn = "h1";
   if (!options.policy) options.policy = "DIRECT";
   var explicitCookies = attachActivityCookies(options);
   $httpClient[method](options, function (error, response, data) {
     if (explicitCookies && response) updateActivityCookies(response.headers);
-    if (error && !retried) {
+    if (error && !retried && (method === "get" || /\/(markstatus|querySignActInfo)$/.test(options.url))) {
       log("request error, retry once: " + error);
       setTimeout(function () {
         request(method, options, callback, true);
@@ -521,7 +564,7 @@ function loadSettings(argument) {
   applySecret("jwtToken", KEY_JWT, KEY_ARG_JWT, arg, settings, force);
   applySecret("token", KEY_TOKEN, KEY_ARG_TOKEN, arg, settings, force);
 
-  log("凭据状态\n" + settingsStatus(settings));
+
   return settings;
 }
 
@@ -529,12 +572,31 @@ function currentCookie() {
   return readStore(KEY_REFRESH_COOKIE) || readStore(KEY_TOKEN);
 }
 
+function validRefreshURL(url) {
+  return /^https:\/\/client\.app\.coc\.10086\.cn\/biz-orange\/DN\/refreshSession(?:\?|$)/.test(url);
+}
+
+// Opaque replies (including the observed 88 and 216 byte bodies) prove nothing.
+function refreshState(status, body) {
+  if (status === 401 || status === 403) return "denied";
+  if (status !== 200) return "transport";
+  var obj;
+  try { obj = JSON.parse(String(body)); } catch (_) { return "unknown"; }
+  if (!obj || typeof obj !== "object") return "unknown";
+  var code = String(obj.code == null ? obj.retCode : obj.code);
+  if (/^(GOTO_LOGIN|NOT_LOGIN|LOGIN_EXPIRED|401)$/.test(code)) return "denied";
+  if (obj.success === false || code === "FAILED") return "failed";
+  if (/^(000000|SUCCESS)$/.test(code) ||
+      (obj.success === true && /^(undefined|0|200)$/.test(code))) return "confirmed";
+  return "unknown";
+}
+
 function refreshSession(settings, callback) {
   var url = readStore(KEY_REFRESH_URL);
   var body = readStore(KEY_REFRESH_BODY);
   var xs = readStore(KEY_REFRESH_XS);
   var cookie = currentCookie();
-  if (!url || !body || !xs || !cookie) {
+  if (!validRefreshURL(url) || !body || !xs || !cookie) {
     log("refreshSession skipped: no captured template");
     if (callback) callback(false, "no-capture");
     return;
@@ -573,9 +635,10 @@ function refreshSession(settings, callback) {
         return;
       }
       var status = response ? Number(response.status) : 0;
-      var size = data ? Number(data.length || String(data).length) : 0;
-      var ok = status === 200 && size > 0 && size < 150;
-      if (status === 200) {
+      var state = refreshState(status, bodyText(data));
+      log("refreshSession " + state);
+      if (state === "confirmed" || (state === "unknown" && status === 200 &&
+          /(?:^|[,\n]\s*)JSESSIONID=[^;,\s]+/i.test(headerValue(response.headers, "set-cookie")))) {
         var setCookie = headerValue(
           response && response.headers,
           "set-cookie"
@@ -587,21 +650,15 @@ function refreshSession(settings, callback) {
           );
           if (merged && merged !== readStore(KEY_REFRESH_COOKIE)) {
             writeStore(KEY_REFRESH_COOKIE, merged);
-            writeStore(KEY_TOKEN, merged);
-            settings.token = merged;
+            if (/(?:^|;\s*)JSESSIONID=/.test(readStore(KEY_TOKEN))) {
+              writeStore(KEY_TOKEN, merged);
+              settings.token = merged;
+            }
             log("refreshSession cookie updated");
           }
         }
       }
-      log(
-        "refreshSession HTTP " +
-          status +
-          " size " +
-          size +
-          " -> " +
-          (ok ? "ok" : "check")
-      );
-      if (callback) callback(ok, status + "/" + size);
+      if (callback) callback(state === "confirmed", state);
     }
   );
 }
@@ -865,6 +922,7 @@ function step3(settings, date, pageUrl, onSuccess, onFailure) {
 }
 
 function classify(text, httpStatus) {
+  if (httpStatus < 200 || httpStatus >= 300) return "failure";
   if (/HAVE_MARKED|今日已签到|无法再次签到/.test(text)) {
     return "already";
   }
@@ -1084,8 +1142,7 @@ function claimSummary(results) {
     } else {
       lines.push(
         "领取失败：任务" +
-          item.id +
-          (item.msg ? " " + item.msg : "")
+          item.id + "（稍后检查奖励页）"
       );
     }
   }
@@ -1204,21 +1261,23 @@ function finishAwards(settings, date, data, signText, subtitle) {
     data && data.data && typeof data.data === "object"
       ? data.data
       : data;
-  function done(results) {
+  function done(results, pending) {
     markSigned(date);
     var allOk = true;
     for (var i = 0; i < results.length; i++) {
       if (!results[i].ok) allOk = false;
     }
-    if (allOk) markClaimed(date);
+    if (allOk && !pending) markClaimed(date);
     var lines = [date];
-    if (results.length) {
+    if (pending) {
+      lines.push("奖励状态未确认，稍后自动复查");
+    } else if (results.length) {
       lines.push(claimSummary(results));
     } else {
       lines.push("今日无额外可领奖励");
     }
-    var summary = signSummary(signText) || signText;
-    if (summary && summary !== subtitle) {
+    var summary = signSummary(signText);
+    if (summary && summary !== subtitle && !results.length && !pending) {
       lines.push(summary.slice(0, 200));
     }
     notifySigned(date, subtitle, lines);
@@ -1233,7 +1292,7 @@ function finishAwards(settings, date, data, signText, subtitle) {
       }
       queryMarkStatusWithLogin(settings, date, function (statusData) {
         if (!statusData) {
-          done([]);
+          done([], true);
           return;
         }
         claimAwards(settings, statusData, done);
@@ -1243,7 +1302,7 @@ function finishAwards(settings, date, data, signText, subtitle) {
   }
   queryMarkStatusWithLogin(settings, date, function (statusData) {
     if (!statusData) {
-      done([]);
+      done([], true);
       return;
     }
     claimAwards(settings, statusData, done);
@@ -1272,13 +1331,20 @@ function claimStatus(settings, date) {
       } else {
         lines.push("今日无额外可领奖励");
       }
-      notifySigned(date, "今日已签到", lines);
+      if (results.some(function (r) { return r.ok && !r.already; }) &&
+          readStore(KEY_SIGNED_NOTIFY_DATE) === date && readStore("cmcc_reward_notice") !== date) {
+        writeStore("cmcc_reward_notice", date);
+        notify("中国移动签到", "补领奖励", lines.join("\n"));
+      } else {
+        notifySigned(date, "今日已签到", lines);
+      }
       finish();
     });
   });
 }
 
 function claimOnly(settings, date) {
+  beginAttempt(date);
   log("今日已签到，登录后检查可领奖励");
   step0(settings, function () {
     step1(
@@ -1315,7 +1381,7 @@ function step4(settings, date) {
       var status = response ? Number(response.status) : 0;
       var text = bodyText(data);
       var result = classify(text, status);
-      log("result " + result + " " + text.slice(0, 300));
+      log("result " + result);
       if (
         result === "already" ||
         (result === "success" &&
@@ -1398,4 +1464,4 @@ function main() {
   });
 }
 
-main();
+startRun();
