@@ -1,0 +1,10 @@
+#!name=Flywind 智能测速
+#!desc=在策略页点①测速，核对结果后点②应用。仅修改 YT、TG、X 三个专属 Smart 组。无定时任务。
+
+[Panel]
+FW-Speed = title="① 测速 · 香港节点", content="点刷新测试 YouTube、TG、X。约 1 分钟，Wi-Fi 样本约 9 MB，蜂窝约 5.4 MB。", style=info, script-name=FW-HK-Test
+FW-Apply = title="② 应用 · 三组优选", content="点刷新写入最新排名。换网后请重新测速，结果有效期 30 分钟。", style=info, script-name=FW-HK-Apply
+
+[Script]
+FW-HK-Test = type=generic, timeout=180, script-path=https://raw.githubusercontent.com/hahapkpk/tools/374b909d1c267a7610fba12f82cb73bfcdf245f2/Surge/Scripts/fw-hk-panel.js, argument=test
+FW-HK-Apply = type=generic, timeout=30, script-path=https://raw.githubusercontent.com/hahapkpk/tools/374b909d1c267a7610fba12f82cb73bfcdf245f2/Surge/Scripts/fw-hk-panel.js, argument=apply
