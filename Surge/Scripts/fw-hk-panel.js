@@ -1,4 +1,4 @@
-// Flywind 1.1 · Surge iOS 6.1+ | Manual panel, no scheduled tasks or remote API key.
+// Flywind 1.2 · Surge iOS 6.1+ | Manual panel, no scheduled tasks or remote API key.
 (function () {
   "use strict";
   const KEY = "fw_hk_v11_", GROUPS = ["YT-HK-Smart","TG-HK-Smart","X-HK-Smart"];
@@ -73,20 +73,32 @@
     });
   }
   // Lower cost is better. Use the slower sample to avoid rewarding bursts.
+  const TG_MIN=8;
+  function needsThird(row) {
+    const [a,b]=row.dl;
+    return row.dl.length===2 && Math.min(a,b)<0.4*Math.max(a,b);
+  }
+  function slowdown(rows) {
+    const pairs=rows.filter(r=>r.dl[0]>0&&r.dl[1]>0);
+    const drops=pairs.filter(r=>r.dl[1]<=0.7*r.dl[0]).length;
+    return pairs.length>=4 && drops>=0.75*pairs.length ?
+      drops+"/"+pairs.length+" 个节点同步降速 ≥30%，疑似共享链路或测速端拥塞" : "";
+  }
   function stats(row,i) {
     const rates=row.dl.filter(v=>v>0), times=row.times.map(s=>s[i]).filter(v=>v>0);
     if(!rates.length||!times.length) return null;
     const misses=row.dl.length-rates.length+row.times.length-times.length;
     const low=Math.min(...rates), high=Math.max(...rates);
-    const speed=0.75*low+0.25*high;
+    const typical=row.dl.length===3?row.dl.slice().sort((a,b)=>a-b)[1]:low;
+    const speed=row.dl.length===3?Math.max(0.1,typical):0.75*low+0.25*high;
     const ms=Math.round(times.reduce((s,n)=>s+n,0)/times.length);
     const cost=(ms*[0.45,1,0.8][i]+[32000,2000,9000][i]/Math.min(150,speed))*
       (1+0.6*(1-low/high))+misses*6000;
-    return {cost,ms,low,misses};
+    return {cost,ms,low,typical,misses};
   }
-  function rank(rows) {
+  function rank(rows,deep=false) {
     return LABEL.map((_,i)=>rows.map(row=>({name:row.name,s:stats(row,i)}))
-      .filter(v=>v.s).sort((a,b)=>a.s.misses-b.s.misses||a.s.cost-b.s.cost).slice(0,3));
+      .filter(v=>v.s&&(!deep||i!==1||(v.s.typical>=TG_MIN&&v.s.misses===0))).sort((a,b)=>a.s.misses-b.s.misses||a.s.cost-b.s.cost).slice(0,3));
   }
   function check(id) {
     if(net().id!==id) stop("网络已切换，请重新测速");
@@ -98,9 +110,9 @@
     if(!r||r.id!==net().id) stop("当前网络还没有结果");
     const lines=LABEL.map((app,i)=>app+"  "+r.ranks[i].map((name,j)=>{
       const v=r.values[i][j];
-      return label(name)+" "+v.low.toFixed(1)+" / "+v.ms+(v.misses?"*":"");
+      return label(name)+" "+(v.typical===undefined?v.low:v.typical).toFixed(1)+" / "+v.ms+(v.misses?"*":"");
     }).join("  ·  "));
-    finish("详情 · "+title(r),lines.join("\n")+"\n最低下载 Mbps / 请求 ms · * 有失败\n"+r.note);
+    finish("详情 · "+title(r),lines.join("\n")+"\n下载 Mbps（三测取中位，否则取最低） / 请求 ms · * 有失败\n"+r.note);
   }
   function history(r) {
     const list=read("history")||[];
@@ -111,28 +123,34 @@
     r.warn=changes.some(x=>x>=25)||r.values.some(a=>a.some(v=>v.misses));
     r.note=previous?"耗时评分较"+(previous.applied?"上次应用":"上次测速")+"（低为好）\n"+
       changes.map((v,i)=>LABEL[i]+" "+(v>0?"+":"")+v+"%").join(" · "):"当前网络首次"+(r.deep?"深测":"快测");
+    if(r.slow){r.warn=true;r.note=r.slow+"\n"+r.note;}
     save("history",[{id:r.id,deep:r.deep,score,at:r.at,applied:false}].concat(list).slice(0,20));
   }
   async function measure(network,pool) {
     const baseSection=await api(SCOPE), deep=mode==="deep";
     const size=deep?3000000:network.wifi?500000:300000;
     const rows=pool.list.map(n=>({name:n.name,dl:[],times:[]}));
+    const deadline=Date.now()+(deep?280000:165000);
+    function guard(){
+      check(network.id);
+      if(Date.now()>deadline)stop("测速超时，已保留原组，请稍后重试");
+    }
     async function round(ids) {
       for(let i=0;i<ids.length;i+=4) {
-        check(network.id);
+        guard();
         await Promise.all(ids.slice(i,i+4).map(async j=>{
           rows[j].times.push(await Promise.all(urls.map(u=>fetchOne(u,pool.list[j].policy,0))));
         }));
       }
       for(const j of ids) {
-        check(network.id);
+        guard();
         const rate=rows[j].times.slice(-1)[0].some(Boolean)?
           await fetchOne("https://speed.cloudflare.com/__down?bytes="+size+"&fw="+Date.now(),pool.list[j].policy,size):0;
         rows[j].dl.push(rate);
       }
     }
     await round(rows.map((_,i)=>i));
-    let eligible=rows;
+    let eligible=rows,third=[],slow="";
     if(deep) {
       const short=new Set();
       rank(rows).forEach(a=>a.forEach(v=>short.add(v.name)));
@@ -142,12 +160,16 @@
       }
       eligible=rows.filter(row=>short.has(row.name));
       await round(eligible.map(row=>rows.indexOf(row)).reverse());
+      slow=slowdown(eligible);
+      third=eligible.filter(needsThird);
+      if(third.length)await round(third.map(row=>rows.indexOf(row)));
     }
     check(network.id);
-    const best=rank(eligible);
+    const best=rank(eligible,deep);
+    if(deep&&best[1].length<3)stop((slow?slow+"\n":"")+"TG 满足 "+TG_MIN+" Mbps 且无失败的候选不足 3 个，保留原组");
     if(best.some(a=>a.length!==3)) stop("部分服务不足 3 个可用节点，请重测");
     const date=new Date(), clock=("0"+date.getHours()).slice(-2)+":"+("0"+date.getMinutes()).slice(-2);
-    const result={revision:baseSection.revision,id:network.id,at:Date.now(),clock,deep,
+    const result={version:12,slow,third:third.length,revision:baseSection.revision,id:network.id,at:Date.now(),clock,deep,
       ranks:best.map(a=>a.map(v=>v.name)),values:best.map(a=>a.map(v=>v.s)),signature:pool.signature};
     history(result);
     save("scores",rows);
@@ -155,7 +177,7 @@
     save("pending",result);
     const ok=rows.filter(n=>n.dl[0]).length;
     finish((deep?"② ":"① ")+title(result)+" · "+ok+"/"+rows.length,summary(result)+
-      "\n"+(deep?"复测 "+eligible.length+" 个 · ":"")+(result.warn?"表现下降或有失败，建议保留原组":"点③查看详情，④应用本次排名"));
+      "\n"+(deep?"复测 "+eligible.length+"，三测 "+third.length+" · ":"")+(slow?"同步降速，建议稍后重测":result.warn?"表现下降或有失败，建议保留原组":"点③查看详情，④应用本次排名"));
   }
 
   function makePlan(text,ranks,all) {
@@ -184,7 +206,7 @@
   }
   async function apply(network,pool) {
     const r=read("pending");
-    if(!r||r.id!==network.id||r.signature!==pool.signature||Date.now()<r.at||Date.now()-r.at>1800000)
+    if(!r||r.version!==12||r.id!==network.id||r.signature!==pool.signature||Date.now()<r.at||Date.now()-r.at>1800000)
       stop("请先在当前网络点①快测或②深测，结果有效期 30 分钟");
     if(r.ranks.some(a=>a.some(n=>!pool.list.some(x=>x.name===n)))) stop("节点已变化，请重测");
     const sec=await api(SCOPE);
