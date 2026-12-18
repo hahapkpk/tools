@@ -1,7 +1,7 @@
-// Flywind · Surge iOS 6.1+ | Manual panel, no scheduled tasks or remote API key.
+// Flywind 1.1 · Surge iOS 6.1+ | Manual panel, no scheduled tasks or remote API key.
 (function () {
   "use strict";
-  const KEY = "fw_hk_v1_", GROUPS = ["YT-HK-Smart","TG-HK-Smart","X-HK-Smart"];
+  const KEY = "fw_hk_v11_", GROUPS = ["YT-HK-Smart","TG-HK-Smart","X-HK-Smart"];
   const LABEL = ["YouTube","TG","X"], SCOPE = "/v1/profiles/section?name=Proxy%20Group";
   const urls = ["https://i.ytimg.com/vi/M7lc1UVf-VE/hqdefault.jpg",
     "https://t.me/telegram", "https://pbs.twimg.com/profile_images/1683325380441128960/yRsRRjGO_400x400.jpg"];
@@ -63,7 +63,7 @@
   function fetchOne(url,policy,size) {
     return new Promise(resolve=>{
       const start=Date.now();
-      $httpClient.get({url,policy,timeout:3,"binary-mode":true,"auto-cookie":false,
+      $httpClient.get({url,policy,timeout:size===3000000?6:3,"binary-mode":true,"auto-cookie":false,
         "auto-redirect":false,insecure:false,headers:{"Cache-Control":"no-cache"}},
         (err,res,data)=>{
           const ms=Math.max(1,Date.now()-start), bytes=data?data.length:0;
@@ -72,38 +72,92 @@
         });
     });
   }
+  // Lower cost is better. Use the slower sample to avoid rewarding bursts.
+  function stats(row,i) {
+    const rates=row.dl.filter(v=>v>0), times=row.times.map(s=>s[i]).filter(v=>v>0);
+    if(!rates.length||!times.length) return null;
+    const misses=row.dl.length-rates.length+row.times.length-times.length;
+    const low=Math.min(...rates), high=Math.max(...rates);
+    const speed=0.75*low+0.25*high;
+    const ms=Math.round(times.reduce((s,n)=>s+n,0)/times.length);
+    const cost=(ms*[0.45,1,0.8][i]+[32000,2000,9000][i]/Math.min(150,speed))*
+      (1+0.6*(1-low/high))+misses*6000;
+    return {cost,ms,low,misses};
+  }
   function rank(rows) {
-    return LABEL.map((_,i)=>{
-      const cost=n=>n.ms[i]+[16000,2000,8000][i]/Math.min(n.mbps,100);
-      return rows.filter(n=>n.ms[i]>0&&n.mbps>0).sort((a,b)=>cost(a)-cost(b)).slice(0,3).map(n=>n.name);
-    });
+    return LABEL.map((_,i)=>rows.map(row=>({name:row.name,s:stats(row,i)}))
+      .filter(v=>v.s).sort((a,b)=>a.s.misses-b.s.misses||a.s.cost-b.s.cost).slice(0,3));
   }
   function check(id) {
     if(net().id!==id) stop("网络已切换，请重新测速");
     if((read("lock")||{}).id!==ticket) stop("任务已结束，请重试");
   }
+  function title(r) { return (r.deep?"深测":"快测")+" · "+r.clock; }
+  function details() {
+    const r=read("last");
+    if(!r||r.id!==net().id) stop("当前网络还没有结果");
+    const lines=LABEL.map((app,i)=>app+"  "+r.ranks[i].map((name,j)=>{
+      const v=r.values[i][j];
+      return label(name)+" "+v.low.toFixed(1)+" / "+v.ms+(v.misses?"*":"");
+    }).join("  ·  "));
+    finish("详情 · "+title(r),lines.join("\n")+"\n最低下载 Mbps / 请求 ms · * 有失败\n"+r.note);
+  }
+  function history(r) {
+    const list=read("history")||[];
+    const same=list.filter(v=>v.id===r.id&&v.deep===r.deep);
+    const previous=same.find(v=>v.applied)||same[0];
+    const score=r.values.map(a=>a.reduce((s,v)=>s+v.cost,0)/a.length);
+    const changes=previous?score.map((v,i)=>Math.round((v/previous.score[i]-1)*100)):[];
+    r.warn=changes.some(x=>x>=25)||r.values.some(a=>a.some(v=>v.misses));
+    r.note=previous?"耗时评分较"+(previous.applied?"上次应用":"上次测速")+"（低为好）\n"+
+      changes.map((v,i)=>LABEL[i]+" "+(v>0?"+":"")+v+"%").join(" · "):"当前网络首次"+(r.deep?"深测":"快测");
+    save("history",[{id:r.id,deep:r.deep,score,at:r.at,applied:false}].concat(list).slice(0,20));
+  }
   async function measure(network,pool) {
-    const baseSection=await api(SCOPE);
-    const size=network.wifi?500000:300000, rows=[];
-    for(let i=0;i<pool.list.length;i+=4) {
-      check(network.id);
-      const batch=pool.list.slice(i,i+4);
-      const samples=await Promise.all(batch.map(node=>Promise.all(urls.map(u=>fetchOne(u,node.policy,0)))));
-      batch.forEach((n,j)=>rows.push({name:n.name,ms:samples[j],mbps:0}));
+    const baseSection=await api(SCOPE), deep=mode==="deep";
+    const size=deep?3000000:network.wifi?500000:300000;
+    const rows=pool.list.map(n=>({name:n.name,dl:[],times:[]}));
+    async function round(ids) {
+      for(let i=0;i<ids.length;i+=4) {
+        check(network.id);
+        await Promise.all(ids.slice(i,i+4).map(async j=>{
+          rows[j].times.push(await Promise.all(urls.map(u=>fetchOne(u,pool.list[j].policy,0))));
+        }));
+      }
+      for(const j of ids) {
+        check(network.id);
+        const rate=rows[j].times.slice(-1)[0].some(Boolean)?
+          await fetchOne("https://speed.cloudflare.com/__down?bytes="+size+"&fw="+Date.now(),pool.list[j].policy,size):0;
+        rows[j].dl.push(rate);
+      }
     }
-    for(let i=0;i<rows.length;i++) {
-      check(network.id);
-      if(rows[i].ms.some(Boolean)) rows[i].mbps=await fetchOne("https://speed.cloudflare.com/__down?bytes="+size+"&fw="+Date.now(),pool.list[i].policy,size);
+    await round(rows.map((_,i)=>i));
+    let eligible=rows;
+    if(deep) {
+      const short=new Set();
+      rank(rows).forEach(a=>a.forEach(v=>short.add(v.name)));
+      for(const row of rows.slice().sort((a,b)=>b.dl[0]-a.dl[0])) {
+        if(short.size>=6) break;
+        if(row.dl[0]) short.add(row.name);
+      }
+      eligible=rows.filter(row=>short.has(row.name));
+      await round(eligible.map(row=>rows.indexOf(row)).reverse());
     }
     check(network.id);
-    const ranks=rank(rows);
-    if(ranks.some(a=>a.length!==3)) stop("部分服务不足 3 个可用节点，本轮不应用");
+    const best=rank(eligible);
+    if(best.some(a=>a.length!==3)) stop("部分服务不足 3 个可用节点，请重测");
     const date=new Date(), clock=("0"+date.getHours()).slice(-2)+":"+("0"+date.getMinutes()).slice(-2);
-    const result={revision:baseSection.revision,id:network.id,at:Date.now(),clock,ranks,signature:pool.signature};
+    const result={revision:baseSection.revision,id:network.id,at:Date.now(),clock,deep,
+      ranks:best.map(a=>a.map(v=>v.name)),values:best.map(a=>a.map(v=>v.s)),signature:pool.signature};
+    history(result);
     save("scores",rows);
+    save("last",result);
     save("pending",result);
-    finish("① 测速 · "+clock+" · "+(network.wifi?"Wi-Fi":"蜂窝")+" · "+rows.length+" 节点",summary(result)+"\n下载成功 "+rows.filter(n=>n.mbps).length+"/"+rows.length+" · 编号/入口");
+    const ok=rows.filter(n=>n.dl[0]).length;
+    finish((deep?"② ":"① ")+title(result)+" · "+ok+"/"+rows.length,summary(result)+
+      "\n"+(deep?"复测 "+eligible.length+" 个 · ":"")+(result.warn?"表现下降或有失败，建议保留原组":"点③查看详情，④应用本次排名"));
   }
+
   function makePlan(text,ranks,all) {
     const lines=text.split("\n"), previous=[];
     GROUPS.forEach((group,i)=>{
@@ -131,13 +185,19 @@
   async function apply(network,pool) {
     const r=read("pending");
     if(!r||r.id!==network.id||r.signature!==pool.signature||Date.now()<r.at||Date.now()-r.at>1800000)
-      stop("请先在当前网络点击①测速，结果有效期 30 分钟");
+      stop("请先在当前网络点①快测或②深测，结果有效期 30 分钟");
     if(r.ranks.some(a=>a.some(n=>!pool.list.some(x=>x.name===n)))) stop("节点已变化，请重测");
     const sec=await api(SCOPE);
     if(!sec.editable||!sec.revision||!sec.content||/masked|redacted/i.test(sec.content)) stop("当前配置不可安全编辑");
     if (sec.revision!==r.revision) stop("策略组配置已变更，请重新测速");
     const plan=makePlan(sec.content,r.ranks,pool.all);
     check(network.id);
+    const confirm=read("confirm");
+    if(r.warn&&(!confirm||confirm.at!==r.at||Date.now()>confirm.until)){
+      save("confirm",{at:r.at,until:Date.now()+60000});
+      return finish("④ 建议保留原组",title(r)+" 有失败或评分下降，60 秒内再点④确认应用\n"+summary(r),true);
+    }
+    save("confirm",null);
     if(plan.content!==sec.content) {
       save("previous",{lines:plan.previous,at:Date.now()});
       await api("/v1/profiles/section",{name:"Proxy Group",revision:sec.revision,content:plan.content});
@@ -149,24 +209,31 @@
       const members=(current[GROUPS[i]]||[]).filter(x=>x.enabled).map(x=>x.name);
       if(members.length!==3||r.ranks[i].some(n=>!members.includes(n))) stop("配置已保存，请核对 "+GROUPS[i]+" 成员");
     }
+    save("history",(read("history")||[]).map(v=>v.at===r.at?Object.assign({},v,{applied:true}):v));
     save("pending",null);
-    finish("② 已应用 · "+r.clock+" 的排名",summary(r));
+    finish("④ 已应用 · "+title(r)+" 的排名",summary(r));
   }
   async function main() {
+    const panels={test:"FW-Speed",deep:"FW-Deep",details:"FW-Details",apply:"FW-Apply"};
     if(trigger!=="button" || typeof $input==="undefined" || $input.purpose!=="panel" ||
-       !((mode==="test" && $input.panelName==="FW-Speed")||(mode==="apply" && $input.panelName==="FW-Apply")))
-      return finish("请从策略面板操作","点击①测速，查看排名后点击②应用");
+       !Object.prototype.hasOwnProperty.call(panels,mode)||$input.panelName!==panels[mode])
+      return finish("请从策略面板操作","①快测或②深测，③查看详情，④应用");
+    if(mode==="details")return details();
     const lock=read("lock");
-    if(lock&&lock.until>Date.now()&&lock.until-Date.now()<240000) return finish("正在处理","请等待上一项完成",true);
+    if(lock&&lock.until>Date.now()&&lock.until-Date.now()<330000) return finish("正在处理","请等待上一项完成",true);
     const network=net();
     ticket=Date.now()+"-"+Math.random();
-    save("lock",{id:ticket,until:Date.now()+230000});
-    if(mode==="test") save("pending",null);
+    save("lock",{id:ticket,until:Date.now()+320000});
+    if(mode!=="apply"){
+      save("pending",null);
+      save("confirm",null);
+      if(mode==="deep"&&!network.wifi)stop("深测仅限 Wi-Fi，请改用快测");
+    }
     const pool=await candidates();
     check(network.id);
-    if(mode==="test") await measure(network,pool);
+    if(mode!=="apply") await measure(network,pool);
     else await apply(network,pool);
   }
-  main().catch(e=>finish(mode==="apply"?"② 应用未确认":"① 测速未完成",
+  main().catch(e=>finish(mode==="apply"?"④ 应用未确认":mode==="deep"?"② 深测未完成":mode==="details"?"③ 详情":"① 快测未完成",
     e&&e.message&&/[\u4e00-\u9fff]/.test(e.message)?e.message.slice(0,80):"请检查网络和 Surge 配置后重试",true));
 })();
