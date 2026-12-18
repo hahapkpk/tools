@@ -50,7 +50,23 @@ function run(mode,trigger='button'){
  await run('apply');assert.equal(writes,1);
  await run('test');await run('apply');assert.equal(writes,1);
  const sim={};
- vm.runInNewContext(src.replace('main().catch','globalThis.helpers={rank,stats,needsThird,slowdown};return;main().catch'),sim);
+ vm.runInNewContext(src.replace('main().catch','globalThis.helpers={rank,stats,needsThird,slowdown,rotate,SOURCES};return;main().catch'),sim);
+ const {rotate,SOURCES}=sim.helpers;
+ const four={},nodes=[];
+ SOURCES.forEach((k,j)=>{
+   four[k]=Array.from({length:[14,10,22,4][j]},(_,i)=>({name:j+'-'+i,enabled:true}));
+   nodes.push(...four[k]);
+ });
+ pools.forEach((p,i)=>four[p]=four[SOURCES[0]].slice(i,i+3));
+ let previous=[],selected;
+ for(let round=0;round<6;round++){
+   selected=rotate(nodes,four,previous).map(n=>n.name);
+   assert.equal(new Set(selected).size,18);
+   for(const k of SOURCES)assert(four[k].some(x=>selected.includes(x.name)));
+   for(const k of pools)assert(four[k].every(x=>selected.includes(x.name)));
+   previous=previous.filter(n=>!selected.includes(n)).concat(selected);
+ }
+ assert.equal(previous.length,50);
  const row=(name,dl)=>({name,dl,times:[[200,200,200],[200,200,200]]});
  const ranked=sim.helpers.rank([row('reset',[100,0]),row('steady',[20,20]),row('burst',[50,5]),row('failed',[0,0])]);
  assert.equal(ranked[0].map(v=>v.name).join(','),'steady,burst,reset');

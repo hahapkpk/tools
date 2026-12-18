@@ -1,4 +1,4 @@
-// Flywind 1.2 · Surge iOS 6.1+ | Manual panel, no scheduled tasks or remote API key.
+// Flywind 1.2.1 · Surge iOS 6.1+ | Manual panel, no scheduled tasks or remote API key.
 (function () {
   "use strict";
   const KEY = "fw_hk_v11_", GROUPS = ["YT-HK-Smart","TG-HK-Smart","X-HK-Smart"];
@@ -42,11 +42,37 @@
     });
   }
   function label(n) {
+    if(n.startsWith("SBY "))return "赛"+n.slice(4).replace("香港","").replace(/豪华|\s/g,"");
+    if(n.startsWith("NV-"))return "NV"+n.slice(3).replace(/^🇭🇰香港/,"").split("｜")[0];
     const m=/HK-(\d+)-入口(\d+)/.exec(n);
     return m?m[1]+"/"+m[2]:n.replace(/^🇭🇰\s*香港[•·]?/,"").slice(0,12);
   }
   function summary(r) {
     return r.ranks.map((names,i)=>LABEL[i]+"  "+names.map(label).join(" › ")).join("\n");
+  }
+  const SOURCES=["Fancy-Pool","Nvenix-Pool","SByun-Pool","VLESS-Pool"];
+  function rotate(list,g,previous) {
+    if(list.length<=18)return list.slice();
+    const keep=new Set(GROUPS.flatMap(n=>(g[n]||[]).filter(x=>x.enabled).map(x=>x.name)));
+    const ages=new Map(previous.map((name,i)=>[name,i+1]));
+    const pools=SOURCES.map(n=>new Set((g[n]||[]).map(x=>x.name)));
+    const buckets=SOURCES.concat(["other"]).map(()=>({count:0,rest:[]}));
+    const selected=[];
+    for(const node of list){
+      const i=pools.findIndex(set=>set.has(node.name)), b=buckets[i<0?SOURCES.length:i];
+      if(keep.has(node.name)&&selected.length<9){selected.push(node);}
+      else b.rest.push(node);
+    }
+    for(const b of buckets)b.rest.sort((a,b)=>(ages.get(a.name)||0)-(ages.get(b.name)||0));
+    while(selected.length<18){
+      const b=buckets.filter(b=>b.rest.length).sort((a,b)=>
+        Number(a.count>0)-Number(b.count>0)||
+        Number(ages.has(a.rest[0].name))-Number(ages.has(b.rest[0].name))||
+        a.count-b.count||(ages.get(a.rest[0].name)||0)-(ages.get(b.rest[0].name)||0))[0];
+      if(!b)break;
+      selected.push(b.rest.shift());b.count++;
+    }
+    return selected;
   }
   async function candidates() {
     const p=await api("/v1/policies?include_external=true"), g=await api("/v1/policy_groups");
@@ -57,8 +83,9 @@
       const policy=local?x.name:a[0].identifier;
       return policy ? {name:x.name,policy,hash:x.lineHash} : null;
     }).filter(Boolean);
-    if (list.length<3 || list.length>24) stop("香港组需有 3–24 个可识别节点");
-    return {list,all,signature:hash(JSON.stringify(list.map(n=>[n.name,n.hash]).sort()))};
+    if (list.length<3) stop("香港组至少需要 3 个可识别节点");
+    const previous=read("rotation")||[], sample=rotate(list,g,previous);
+    return {list,all,sample,previous,signature:hash(JSON.stringify(list.map(n=>[n.name,n.hash]).sort()))};
   }
   function fetchOne(url,policy,size) {
     return new Promise(resolve=>{
@@ -129,7 +156,7 @@
   async function measure(network,pool) {
     const baseSection=await api(SCOPE), deep=mode==="deep";
     const size=deep?3000000:network.wifi?500000:300000;
-    const rows=pool.list.map(n=>({name:n.name,dl:[],times:[]}));
+    const rows=pool.sample.map(n=>({name:n.name,dl:[],times:[]}));
     const deadline=Date.now()+(deep?280000:165000);
     function guard(){
       check(network.id);
@@ -139,13 +166,13 @@
       for(let i=0;i<ids.length;i+=4) {
         guard();
         await Promise.all(ids.slice(i,i+4).map(async j=>{
-          rows[j].times.push(await Promise.all(urls.map(u=>fetchOne(u,pool.list[j].policy,0))));
+          rows[j].times.push(await Promise.all(urls.map(u=>fetchOne(u,pool.sample[j].policy,0))));
         }));
       }
       for(const j of ids) {
         guard();
         const rate=rows[j].times.slice(-1)[0].some(Boolean)?
-          await fetchOne("https://speed.cloudflare.com/__down?bytes="+size+"&fw="+Date.now(),pool.list[j].policy,size):0;
+          await fetchOne("https://speed.cloudflare.com/__down?bytes="+size+"&fw="+Date.now(),pool.sample[j].policy,size):0;
         rows[j].dl.push(rate);
       }
     }
@@ -169,14 +196,16 @@
     if(deep&&best[1].length<3)stop((slow?slow+"\n":"")+"TG 满足 "+TG_MIN+" Mbps 且无失败的候选不足 3 个，保留原组");
     if(best.some(a=>a.length!==3)) stop("部分服务不足 3 个可用节点，请重测");
     const date=new Date(), clock=("0"+date.getHours()).slice(-2)+":"+("0"+date.getMinutes()).slice(-2);
-    const result={version:12,slow,third:third.length,revision:baseSection.revision,id:network.id,at:Date.now(),clock,deep,
+    const result={version:121,slow,third:third.length,revision:baseSection.revision,id:network.id,at:Date.now(),clock,deep,
       ranks:best.map(a=>a.map(v=>v.name)),values:best.map(a=>a.map(v=>v.s)),signature:pool.signature};
+    const names=rows.map(x=>x.name), active=new Set(pool.list.map(x=>x.name));
+    save("rotation",pool.previous.filter(n=>active.has(n)&&!names.includes(n)).concat(names));
     history(result);
     save("scores",rows);
     save("last",result);
     save("pending",result);
     const ok=rows.filter(n=>n.dl[0]).length;
-    finish((deep?"② ":"① ")+title(result)+" · "+ok+"/"+rows.length,summary(result)+
+    finish((deep?"② ":"① ")+title(result)+" · "+ok+"/"+rows.length+" · 共"+pool.list.length,summary(result)+
       "\n"+(deep?"复测 "+eligible.length+"，三测 "+third.length+" · ":"")+(slow?"同步降速，建议稍后重测":result.warn?"表现下降或有失败，建议保留原组":"点③查看详情，④应用本次排名"));
   }
 
@@ -206,7 +235,7 @@
   }
   async function apply(network,pool) {
     const r=read("pending");
-    if(!r||r.version!==12||r.id!==network.id||r.signature!==pool.signature||Date.now()<r.at||Date.now()-r.at>1800000)
+    if(!r||r.version!==121||r.id!==network.id||r.signature!==pool.signature||Date.now()<r.at||Date.now()-r.at>1800000)
       stop("请先在当前网络点①快测或②深测，结果有效期 30 分钟");
     if(r.ranks.some(a=>a.some(n=>!pool.list.some(x=>x.name===n)))) stop("节点已变化，请重测");
     const sec=await api(SCOPE);
