@@ -49,6 +49,11 @@ function run(mode,trigger='button'){
  assert(body.startsWith("Other = select, DIRECT\n"));assert.equal(groups[pools[0]].length,3);
  await run('apply');assert.equal(writes,1);
  await run('test');await run('apply');assert.equal(writes,1);
+ body=body.replace(/policy-priority="([^"]+)"/g,'policy-priority=$1');
+ const noQuotes=body;
+ await run('test');assert.match((await run('apply')).title,/已应用/);
+ assert.equal(writes,2);writes=1;
+ assert.equal(body.replace(/policy-priority="([^"]+)"/g,'policy-priority=$1'),noQuotes);
  const sim={};
  vm.runInNewContext(src.replace('main().catch','globalThis.helpers={rank,stats,needsThird,slowdown,rotate,SOURCES};return;main().catch'),sim);
  const {rotate,SOURCES}=sim.helpers;

@@ -1,4 +1,4 @@
-// Flywind 1.2.1 · Surge iOS 6.1+ | Manual panel, no scheduled tasks or remote API key.
+// Flywind 1.2.2 · Surge iOS 6.1+ | Manual panel, no scheduled tasks or remote API key.
 (function () {
   "use strict";
   const KEY = "fw_hk_v11_", GROUPS = ["YT-HK-Smart","TG-HK-Smart","X-HK-Smart"];
@@ -226,10 +226,10 @@
       if(idx.length!==1) stop("找不到专属组 "+group);
       const j=idx[0], old=lines[j];
       if(!old.includes("include-other-group=All-Pool,") ||
-         !/policy-regex-filter=[^,]+,/.test(old) || !/policy-priority="[^"]*"/.test(old)) stop("组定义已变动，未应用");
+         !/policy-regex-filter=[^,]+,/.test(old) || !/policy-priority=(?:"[^"]*"|[^",\n]+)(?=,|$)/.test(old)) stop("组定义已变动，未应用");
       previous.push(old);
       lines[j]=old.replace(/policy-regex-filter=[^,]+,/,()=>'policy-regex-filter="'+filter+'",')
-        .replace(/policy-priority="[^"]*"/,()=>'policy-priority="'+priority+'"');
+        .replace(/policy-priority=(?:"[^"]*"|[^",\n]+)(?=,|$)/,()=>'policy-priority="'+priority+'"');
     });
     return {content:lines.join("\n"),previous};
   }
