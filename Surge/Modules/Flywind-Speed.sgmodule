@@ -1,14 +1,14 @@
 #!name=Flywind 智能测速
-#!desc=V1.2.1 · ①快测或②深测，③查看详情，④手动应用到 YouTube、TG、X 专属 Smart 组。无定时任务。
+#!desc=V1.2.2 · ①快测或②深测，③查看详情，④手动应用到 YouTube、TG、X 专属 Smart 组。无定时任务。
 
 [Panel]
-FW-Speed = title="① 快测 · V1.2.1", content="四家轮换，保留已选节点。每轮最多 18 个，下载样本约 9 MB，蜂窝约 5.4 MB。", style=info, script-name=FW-HK-Test
+FW-Speed = title="① 快测 · V1.2.2", content="四家轮换，保留已选节点。每轮最多 18 个，下载样本约 9 MB，蜂窝约 5.4 MB。", style=info, script-name=FW-HK-Test
 FW-Deep = title="② 深测 · 仅 Wi-Fi", content="波动超过 60% 追加三测，TG 下限 8 Mbps。18 节点下载样本约 72–108 MB，另有服务请求流量。", style=info, script-name=FW-HK-Deep
 FW-Details = title="③ 详情 · 历史对比", content="点刷新查看本网络最近成功测速的前三名、下载速度和请求耗时。", style=info, script-name=FW-HK-Details
 FW-Apply = title="④ 应用 · 三组优选", content="仅应用本网络最近一次测速，30 分钟有效。出现风险提示时，60 秒内再点一次确认。", style=info, script-name=FW-HK-Apply
 
 [Script]
-FW-HK-Test = type=generic, timeout=180, script-path=https://raw.githubusercontent.com/hahapkpk/tools/2468ca2f1d64fd937eb1fc8de47577fd5f3e73d1/Surge/Scripts/fw-hk-panel.js, argument=test
-FW-HK-Deep = type=generic, timeout=300, script-path=https://raw.githubusercontent.com/hahapkpk/tools/2468ca2f1d64fd937eb1fc8de47577fd5f3e73d1/Surge/Scripts/fw-hk-panel.js, argument=deep
-FW-HK-Details = type=generic, timeout=20, script-path=https://raw.githubusercontent.com/hahapkpk/tools/2468ca2f1d64fd937eb1fc8de47577fd5f3e73d1/Surge/Scripts/fw-hk-panel.js, argument=details
-FW-HK-Apply = type=generic, timeout=30, script-path=https://raw.githubusercontent.com/hahapkpk/tools/2468ca2f1d64fd937eb1fc8de47577fd5f3e73d1/Surge/Scripts/fw-hk-panel.js, argument=apply
+FW-HK-Test = type=generic, timeout=180, script-path=https://raw.githubusercontent.com/hahapkpk/tools/a7f790b29bd2ba90d3bc5a1988f73689f221896f/Surge/Scripts/fw-hk-panel.js, argument=test
+FW-HK-Deep = type=generic, timeout=300, script-path=https://raw.githubusercontent.com/hahapkpk/tools/a7f790b29bd2ba90d3bc5a1988f73689f221896f/Surge/Scripts/fw-hk-panel.js, argument=deep
+FW-HK-Details = type=generic, timeout=20, script-path=https://raw.githubusercontent.com/hahapkpk/tools/a7f790b29bd2ba90d3bc5a1988f73689f221896f/Surge/Scripts/fw-hk-panel.js, argument=details
+FW-HK-Apply = type=generic, timeout=30, script-path=https://raw.githubusercontent.com/hahapkpk/tools/a7f790b29bd2ba90d3bc5a1988f73689f221896f/Surge/Scripts/fw-hk-panel.js, argument=apply
