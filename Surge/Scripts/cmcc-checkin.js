@@ -9,7 +9,7 @@
  * - 省份、城市、活动 ID、渠道 ID、签到接口均可自动抓取，留空时使用默认值；
  * - 登录顺序：jwt-only → token-only；失败前会先尝试 refreshSession 续期；
  * - jwtToken 每次登录会轮换，脚本会自动写回；
- * - 依赖 Surge $httpClient 的 auto-cookie 在同一次执行内复用 Cookie。
+ * - 活动 Cookie 仅在本次执行内显式传给同源活动接口。
  */
 
 var DEFAULT_ACTIVITY_ID = "1021122301";
@@ -310,6 +310,34 @@ function writeStore(key, value) {
   }
 }
 
+// Keep activity cookies in memory for this run only, isolated from App/SSO.
+var activityJar = {};
+var activityCookies = ["QWHD_SESSION_TOKEN", "yx", "qwhd_center_router"];
+function updateActivityCookies(headers) {
+  var raw = headerValue(headers, "set-cookie");
+  activityCookies.forEach(function (name) {
+    var pattern = new RegExp("(?:^|[,\\n])\\s*" + name + "=([^;,\\s]*)", "g");
+    var match;
+    while ((match = pattern.exec(raw))) {
+      if (match[1]) activityJar[name] = match[1];
+      else delete activityJar[name];
+    }
+  });
+}
+
+function attachActivityCookies(options) {
+  if (!activityJar.QWHD_SESSION_TOKEN ||
+      !/^https:\/\/wx\.10086\.cn\/qwhdhub\/api\//.test(options.url)) return false;
+  options["auto-cookie"] = false;
+  options["auto-redirect"] = false;
+  options.headers.Cookie = activityCookies.filter(function (name) {
+    return !!activityJar[name];
+  }).map(function (name) {
+    return name + "=" + activityJar[name];
+  }).join("; ");
+  return true;
+}
+
 function request(method, options, callback, retried) {
   options.timeout = options.timeout || REQUEST_TIMEOUT;
   if (options["auto-cookie"] === undefined) {
@@ -319,7 +347,9 @@ function request(method, options, callback, retried) {
   options.insecure = true;
   options.alpn = "h1";
   if (!options.policy) options.policy = "DIRECT";
+  var explicitCookies = attachActivityCookies(options);
   $httpClient[method](options, function (error, response, data) {
+    if (explicitCookies && response) updateActivityCookies(response.headers);
     if (error && !retried) {
       log("request error, retry once: " + error);
       setTimeout(function () {
@@ -806,6 +836,10 @@ function step3(settings, date, pageUrl, onSuccess, onFailure) {
       var html = bodyText(data);
       if (status !== 200) {
         return failFn("签到页", "HTTP " + status, html);
+      }
+      activityJar = {};
+      if (/^https:\/\/wx\.10086\.cn\//.test(pageUrl)) {
+        updateActivityCookies(response.headers);
       }
       captureDomarkUrl(settings, html);
       var setCookie = headerValue(response.headers, "set-cookie");

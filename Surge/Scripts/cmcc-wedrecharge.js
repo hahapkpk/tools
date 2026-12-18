@@ -249,6 +249,34 @@ function writeStore(key, value) {
   }
 }
 
+// Keep activity cookies in memory for this run only, isolated from App/SSO.
+var activityJar = {};
+var activityCookies = ["HLWHD_SESSION_TOKEN", "yx", "hlwhd_center_router"];
+function updateActivityCookies(headers) {
+  var raw = headerValue(headers, "set-cookie");
+  activityCookies.forEach(function (name) {
+    var pattern = new RegExp("(?:^|[,\\n])\\s*" + name + "=([^;,\\s]*)", "g");
+    var match;
+    while ((match = pattern.exec(raw))) {
+      if (match[1]) activityJar[name] = match[1];
+      else delete activityJar[name];
+    }
+  });
+}
+
+function attachActivityCookies(options) {
+  if (!activityJar.HLWHD_SESSION_TOKEN ||
+      !/^https:\/\/wx\.10086\.cn\/hlwyxhdhub\/api\//.test(options.url)) return false;
+  options["auto-cookie"] = false;
+  options["auto-redirect"] = false;
+  options.headers.Cookie = activityCookies.filter(function (name) {
+    return !!activityJar[name];
+  }).map(function (name) {
+    return name + "=" + activityJar[name];
+  }).join("; ");
+  return true;
+}
+
 function request(method, options, callback, retried) {
   options.timeout = options.timeout || REQUEST_TIMEOUT;
   if (options["auto-cookie"] === undefined) {
@@ -258,7 +286,9 @@ function request(method, options, callback, retried) {
   options.insecure = true;
   options.alpn = "h1";
   if (!options.policy) options.policy = "DIRECT";
+  var explicitCookies = attachActivityCookies(options);
   $httpClient[method](options, function (error, response, data) {
+    if (explicitCookies && response) updateActivityCookies(response.headers);
     if (error && !retried) {
       log("request error, retry once: " + error);
       setTimeout(function () {
@@ -750,6 +780,10 @@ function step3(settings, pageUrl) {
       var status = response ? Number(response.status) : 0;
       if (status !== 200) {
         return fail("活动页", "HTTP " + status, bodyText(data));
+      }
+      activityJar = {};
+      if (/^https:\/\/wx\.10086\.cn\//.test(pageUrl)) {
+        updateActivityCookies(response.headers);
       }
       log("activity page opened");
       recLogin(settings, pageUrl, function () {
