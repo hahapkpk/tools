@@ -1,5 +1,5 @@
 #!name=墨迹天气
-#!desc=Surge iOS 6 · Moji
+#!desc=Surge iOS 6 · Moji · 含 homeV2 protobuf 去推广
 
 [Rule]
 DOMAIN,adlaunch.moji.com,DIRECT
@@ -7,8 +7,11 @@ DOMAIN,adlaunch.moji.com,DIRECT
 [MITM]
 hostname = %APPEND% *.api.moji.com, adlaunch.moji.com, cdn.moji.com, ads.mojicdn.com
 
+[Script]
+墨迹首页去推广 = type=http-response,pattern=^https?:\/\/weather\.api\.moji\.com\/data\/homeV2,requires-body=true,binary-body-mode=true,script-path=https://raw.githubusercontent.com/hahapkpk/tools/main/Surge/Scripts/moji-homev2-adblock.js
+
 [Body Rewrite]
-http-response-jq (?i)^https?:\/\/(?:mcscnf\.api\.moji\.com\/json\/(?:windex\/getTopConfig|mcity\/getMcityBanner)|meqt\.api\.moji\.com\/json\/pinpoint\/home_tips_v2)\/?(?:\?|$) 'def sci: any(.. | strings; contains("气象科普") or contains("天气科普") or contains("冻到冒烟") or . == "科普"); def clean: if type == "array" then map(select(sci|not)) elif sci then null else . end; if type == "object" then (if (.configs|type)=="array" then .configs |= clean else . end) | (if has("banner") then .banner |= clean else . end) | (if has("topPic") then .topPic |= clean else . end) | (if has("midleTips") then .midleTips |= clean else . end) | (if has("tips") and (.tips|type)=="string" and (.tips|sci) then .tips="" else . end) else . end'
+http-response-jq (?i)^https?:\/\/(?:mcscnf\.api\.moji\.com\/json\/(?:windex\/getTopConfig|mcity\/getMcityBanner)|meqt\.api\.moji\.com\/json\/pinpoint\/home_tips_v[23])\/?(?:\?|$) 'def sci: any(.. | strings; contains("气象科普") or contains("天气科普") or contains("冻到冒烟") or . == "科普"); def clean: if type == "array" then map(select(sci|not)) elif sci then null else . end; if type == "object" then (if (.configs|type)=="array" then .configs |= clean else . end) | (if has("banner") then .banner |= clean else . end) | (if has("topPic") then .topPic |= clean else . end) | (if has("midleTips") then .midleTips |= clean else . end) | (if has("tips") and (.tips|type)=="string" and (.tips|sci) then .tips="" else . end) else . end'
 http-response-jq (?i)^https?:\/\/(?:[a-z0-9-]+\.)+api\.moji\.com\/json\/entrance\/list '.entrance_region_res_list |= map(select((.region_name // "") | (contains("banner") or contains("游戏电商") or contains("推广位") or contains("气象科普") or contains("天气科普")) | not))'
 
 [Map Local]
