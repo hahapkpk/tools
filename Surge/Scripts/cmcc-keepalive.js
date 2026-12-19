@@ -192,6 +192,22 @@ function decodeResponse(text, xpen) {
   }
 }
 
+function describePayload(payload) {
+  if (!payload || typeof payload !== "object") return typeof payload + ":" + String(payload).slice(0, 80);
+  var parts = [];
+  for (var key in payload) {
+    if (!Object.prototype.hasOwnProperty.call(payload, key)) continue;
+    var value = payload[key];
+    if (value && typeof value === "object") {
+      parts.push(key + "={" + describePayload(value) + "}");
+    } else {
+      var text = String(value);
+      parts.push(key + "=" + (text.length > 60 ? "<" + text.length + " chars>" : text));
+    }
+  }
+  return parts.join(", ");
+}
+
 function main() {
   if (Number(readStore("cmcc_activity_lease_v2").split(":")[0]) > Date.now()) return $done();
   var argument =
@@ -303,6 +319,7 @@ function main() {
         Math.floor(Date.now() / 1000) + " http" + status + " " + (code || "unreadable") + (msg ? " " + msg : "")
       );
       console.log("[CMCC] keepalive " + KEEPALIVE_VERSION + " http " + status + " code " + (code || "none") + " msg " + (msg || "-"));
+      console.log("[CMCC] keepalive payload: " + describePayload(payload));
 
       var setCookie = headerValue(response && response.headers, "set-cookie");
       var rotated = /JSESSIONID=/i.test(setCookie);
