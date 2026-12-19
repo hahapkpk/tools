@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-19T05:16:57+00:00",
+  "updated_at_utc": "2026-12-19T17:11:36+00:00",
   "channel_count": 31,
   "stream_count": 38,
   "priority_channels": {
@@ -135,13 +135,13 @@
   "verification": {
     "verified_entries": 3,
     "unverified_fallback_entries": 35,
-    "rejected_candidates": 201,
-    "candidate_urls": 204,
+    "rejected_candidates": 200,
+    "candidate_urls": 203,
     "rejected_reasons": {
-      "fetch_error": 95,
-      "slow": 50,
-      "segment_failed": 45,
-      "short_sample": 3,
+      "fetch_error": 93,
+      "segment_failed": 50,
+      "slow": 44,
+      "short_sample": 5,
       "http_404": 2,
       "high_latency": 1,
       "not_live": 1,
@@ -157,12 +157,12 @@
   "sources": [
     {
       "source": "OrangeWay520",
-      "downloaded": 410,
+      "downloaded": 393,
       "status": "ok"
     },
     {
       "source": "Lightconer",
-      "downloaded": 510,
+      "downloaded": 531,
       "status": "ok"
     },
     {
