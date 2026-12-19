@@ -200,7 +200,10 @@ function main() {
   var node = arg.node || "DIRECT";
   var url = readStore(KEY_REFRESH_URL);
   var body = readStore(KEY_REFRESH_BODY);
-  var cookie = readStore(KEY_REFRESH_COOKIE) || readStore(KEY_TOKEN);
+  // App 登录响应（CMCC-7）只会更新 cmcc_session_token，不会更新 refreshSession 模板里那份旧 cookie。
+  // 只要 session token 本身就是 JSESSIONID cookie，就以它为准，避免拿已作废的旧会话去续期。
+  var cookie = readStore(KEY_TOKEN);
+  if (!/JSESSIONID=/.test(cookie)) cookie = readStore(KEY_REFRESH_COOKIE) || cookie;
   if (!validRefreshURL(url) || !body || !cookie) {
     console.log("[CMCC] keepalive skipped: template not captured yet");
     heartbeat("skip", false);

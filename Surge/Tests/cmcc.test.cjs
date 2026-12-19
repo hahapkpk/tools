@@ -75,6 +75,11 @@ assert.equal(
   [xk, "/biz-orange/DN/refreshSession", signed.headers["x-time"], signed.headers["x-nonce"]].join("_")
 );
 
+// 登录响应换来的新 JSESSIONID 优先于模板里的旧 cookie
+const fresh = {...template, cmcc_session_token:"JSESSIONID=fresh; UID=u2", cmcc_refresh_cookie:"JSESSIONID=stale"};
+const freshRun = run("keepalive", fresh, 365, {body: seal({retCode:"000000"}, RESP_KEY), headers:{"x-pen":"14"}});
+assert.match(freshRun.reqs.find(o => o.url === url).headers.Cookie, /JSESSIONID=fresh/);
+
 // 会话过期：报一次，不动 cookie
 const expired = {...template};
 const first = run("keepalive", expired, 365, {body: seal({retCode:"410000"}, RESP_KEY), headers:{"x-pen":"14"}});
