@@ -80,6 +80,14 @@ const fresh = {...template, cmcc_session_token:"JSESSIONID=fresh; UID=u2", cmcc_
 const freshRun = run("keepalive", fresh, 365, {body: seal({retCode:"000000"}, RESP_KEY), headers:{"x-pen":"14"}});
 assert.match(freshRun.reqs.find(o => o.url === url).headers.Cookie, /JSESSIONID=fresh/);
 
+// 会话有效：网关回 000100 + retDesc=SUCCESS、不发新 cookie，也算存活
+const alive = {...template, cmcc_session_token:"JSESSIONID=fresh; UID=u2", cmcc_refresh_cookie:"JSESSIONID=stale"};
+const aliveRun = run("keepalive", alive, 365, {body: seal({retCode:"000100",retDesc:"SUCCESS",rspBody:""}, RESP_KEY), headers:{"x-pen":"14"}});
+assert.equal(aliveRun.notes.length, 0);
+assert(alive.cmcc_keepalive_last.endsWith("alive"));
+assert(alive.cmcc_keepalive_renewed_at);
+assert.match(alive.cmcc_keepalive_result, /000100 SUCCESS/);
+
 // 会话过期：报一次，不动 cookie
 const expired = {...template};
 const first = run("keepalive", expired, 365, {body: seal({retCode:"410000"}, RESP_KEY), headers:{"x-pen":"14"}});

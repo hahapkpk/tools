@@ -311,7 +311,7 @@ function main() {
         : "";
       var msg = payload
         ? String(
-            payload.retMsg || payload.retInfo || payload.msg || payload.message || payload.desc || ""
+            payload.retDesc || payload.retMsg || payload.retInfo || payload.msg || payload.message || payload.desc || ""
           )
         : "";
       writeStore(
@@ -323,7 +323,10 @@ function main() {
 
       var setCookie = headerValue(response && response.headers, "set-cookie");
       var rotated = /JSESSIONID=/i.test(setCookie);
-      var ok = successCode(code) || (status === 200 && rotated);
+      // 会话有效时网关回 000100 + retDesc=SUCCESS + 空 rspBody，不下发新 cookie；
+      // 失效时回 41xxxx（如 410100）。两种都要看 retDesc，不能只认 000000。
+      var descOk = payload && /^SUCCESS$/i.test(String(payload.retDesc || ""));
+      var ok = successCode(code) || descOk || (status === 200 && rotated);
       if (ok && rotated) {
         var merged = mergeCookie(cookie, setCookie);
         if (merged && merged !== cookie) {
