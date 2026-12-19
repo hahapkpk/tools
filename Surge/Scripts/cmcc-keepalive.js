@@ -293,11 +293,16 @@ function main() {
               : ""
           )
         : "";
+      var msg = payload
+        ? String(
+            payload.retMsg || payload.retInfo || payload.msg || payload.message || payload.desc || ""
+          )
+        : "";
       writeStore(
         KEY_RESULT,
-        Math.floor(Date.now() / 1000) + " http" + status + " " + (code || "unreadable")
+        Math.floor(Date.now() / 1000) + " http" + status + " " + (code || "unreadable") + (msg ? " " + msg : "")
       );
-      console.log("[CMCC] keepalive " + KEEPALIVE_VERSION + " http " + status + " code " + (code || "none"));
+      console.log("[CMCC] keepalive " + KEEPALIVE_VERSION + " http " + status + " code " + (code || "none") + " msg " + (msg || "-"));
 
       var setCookie = headerValue(response && response.headers, "set-cookie");
       var rotated = /JSESSIONID=/i.test(setCookie);
