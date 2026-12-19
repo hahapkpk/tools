@@ -49,6 +49,9 @@ var KEY_FAIL_NOTIFY = "cmcc_checkin_fail_notify";
 var KEY_ATTEMPT_DATE = "cmcc_attempt_date";
 var KEY_ATTEMPT_COUNT = "cmcc_attempt_count";
 var KEY_SIGNED_NOTIFY_DATE = "cmcc_signed_notify_date";
+var KEY_LOGIN_ALERT = "cmcc_login_alert_date";
+// 只有这几种结果需要人动手：打开 App 让脚本重新抓一次凭据。
+var LOGIN_EXPIRED = /GOTO_LOGIN|登录状态已过期|登录已过期|需要去登录/;
 // One short-lived lease shared by both activity scripts. Crash recovery after timeout.
 var lease = "";
 var leaseKey = "cmcc_activity_lease_v2";
@@ -108,7 +111,7 @@ function notify(title, subtitle, body) {
 
 function failureMessage(step, reason, detail) {
   var info = String(reason || "") + " " + String(detail || "");
-  var hint = /GOTO_LOGIN|登录状态已过期|需要去登录|缺少|凭据/.test(info) ?
+  var hint = LOGIN_EXPIRED.test(info) || /缺少|凭据/.test(info) ?
     "请在中国移动 App 重新登录并打开活动页" :
     /限流|GWT_LIMITED/.test(info) ? "活动繁忙，稍后再试" :
     "请检查网络、证书及活动状态";
@@ -155,6 +158,9 @@ function failNow(step, reason, detail, subtitle) {
 
 function fail(step, reason, detail) {
   var message = failureMessage(step, reason, detail);
+  if (LOGIN_EXPIRED.test(String(reason) + " " + String(detail))) {
+    loginExpiredNotice();
+  }
   if (!isFinalRetry()) {
     log(
       "RETRY " +
@@ -175,6 +181,28 @@ function notifySigned(date, subtitle, lines) {
   writeStore(KEY_SIGNED_NOTIFY_DATE, date);
   writeStore(KEY_FAIL_NOTIFY, "");
   notify("中国移动签到", subtitle, lines.join("\n"));
+}
+
+// 登录失效是唯一需要人动手的情况，别等到第 5 次才说：第一次失败就通知。
+function loginExpiredNotice() {
+  if (!scheduled) return;
+  if (readStore(KEY_LOGIN_ALERT) === today()) {
+    log("login expired notice already sent today");
+    return;
+  }
+  writeStore(KEY_LOGIN_ALERT, today());
+  var used = Number(readStore(KEY_ATTEMPT_COUNT) || 1);
+  var left = Math.max(0, MAX_RETRIES - used);
+  log("login expired, notify (" + left + " retries left)");
+  notify(
+    "中国移动签到 · 登录已过期",
+    left > 0 ? "打开 App 一次即可恢复" : "今天的自动重试已用完",
+    left > 0
+      ? "打开中国移动 App，进签到活动页停 2 秒，脚本会抓到新凭据。今天还剩 " +
+          left +
+          " 次自动重试。"
+      : "打开中国移动 App，进签到活动页停 2 秒，明天 6:00 的第一次自动签到会直接用新凭据。"
+  );
 }
 
 function markSigned(date) {

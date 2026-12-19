@@ -19,7 +19,9 @@ function run(name, store, minutes, overrides = {}) {
     const reply = (data, headers = {}) => cb(null, {status:200,headers}, data);
     if(o.url===url) return reply(overrides.body || "x".repeat(216),overrides.headers);
     if(o.url.includes("/qwhdsso/login")) return reply('var loginPath = "/qwhdsso/appTokenLogin";');
-    if(o.url.includes("appTokenLogin")) return reply(JSON.stringify({code:"SUCCESS",data:{url:"https://wx.10086.cn/activity"}}));
+    if(o.url.includes("appTokenLogin")) return overrides.loginFail
+      ? reply(JSON.stringify({code:"FAILED",msg:"APP登录状态已过期，请重新登录后访问活动~"}))
+      : reply(JSON.stringify({code:"SUCCESS",data:{url:"https://wx.10086.cn/activity"}}));
     if(o.url.endsWith("/activity")) return reply("ok",{"Set-Cookie":"QWHD_SESSION_TOKEN=test; Path=/, yx=x"});
     assert.match(o.headers.Cookie,/QWHD_SESSION_TOKEN=test/);
     if(o.url.endsWith("/domark")) return reply(JSON.stringify({code:"SUCCESS",status:"PRIZE_NO_CONFIG",data:{},msg:secret}));
@@ -75,4 +77,27 @@ assert.equal(run("checkin",saved,390).calls.length,0);
 const pending={...auth};
 assert(run("checkin",pending,360,{pending:true}).notes[0][2].includes("未确认"));
 assert(!run("checkin",pending,390).calls.some(x=>x.endsWith("/domark")));
+// 登录失效：第一次失败就提醒，同一天只提醒一次，最后仍发最终通知。
+const expire={...auth};
+const firstFail=run("checkin",expire,360,{loginFail:true});
+assert.equal(firstFail.notes.length,1);
+assert(firstFail.notes[0][0].includes("登录已过期"));
+assert(firstFail.notes[0][2].includes("还剩 4 次"));
+assert.equal(expire.cmcc_login_alert_date,"20261218");
+assert.equal(run("checkin",expire,390,{loginFail:true}).notes.length,0);
+assert.equal(run("checkin",expire,450,{loginFail:true}).notes.length,0);
+const lastFail=run("checkin",expire,690,{loginFail:true});
+assert.equal(lastFail.notes.length,1);
+assert(lastFail.notes[0][0].includes("签到失败"));
+// 模板缺失与心跳：只报警一次，unknown 不报警但会记录
+const beat={};
+const missing=run("keepalive",beat,365);
+assert.equal(missing.notes.length,1);assert(missing.notes[0][1].includes("抓包模板"));
+assert.equal(run("keepalive",beat,425).notes.length,0);
+assert.equal(beat.cmcc_keepalive_streak,"2");assert(beat.cmcc_keepalive_last.endsWith("skip"));
+const quiet={...template};
+run("keepalive",quiet,365,{body:"x".repeat(216)});
+assert.equal(run("keepalive",quiet,425,{body:"x".repeat(216)}).notes.length,0);
+assert.equal(quiet.cmcc_keepalive_streak,"2");
+assert(quiet.cmcc_keepalive_last.endsWith("unknown"));
 console.log("CMCC checks passed");

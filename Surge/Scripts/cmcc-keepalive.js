@@ -110,6 +110,23 @@ function todayText() {
   );
 }
 
+var KEY_LAST = "cmcc_keepalive_last";
+var KEY_STREAK = "cmcc_keepalive_streak";
+var KEY_RENEWED_AT = "cmcc_keepalive_renewed_at";
+
+// 只记录，不报警：手机端把 refreshSession 的响应加密（实测 216 字节），200 也可能是
+// "没通过"，所以 unknown 是常态。按次数报警会变成每天一次的假警报。
+function heartbeat(state, renewed) {
+  var now = Math.floor(Date.now() / 1000);
+  writeStore(KEY_LAST, now + " " + state);
+  if (renewed) {
+    writeStore(KEY_STREAK, "0");
+    writeStore(KEY_RENEWED_AT, String(now));
+    return;
+  }
+  writeStore(KEY_STREAK, String(Number(readStore(KEY_STREAK) || 0) + 1));
+}
+
 function alertOnce(title, body) {
   var today = todayText();
   if (readStore(KEY_ALERT_DATE) === today) return;
@@ -152,6 +169,8 @@ function main() {
   var cookie = readStore(KEY_REFRESH_COOKIE) || readStore(KEY_TOKEN);
   if (!validRefreshURL(url) || !body || !xs || !cookie) {
     console.log("[CMCC] keepalive skipped: template not captured yet");
+    heartbeat("skip", false);
+    alertOnce("保活缺少抓包模板", "打开中国移动 App 一次即可自动恢复。");
     $done();
     return;
   }
@@ -188,11 +207,13 @@ function main() {
     function (error, response, data) {
       if (error) {
         console.log("[CMCC] keepalive error: ");
+        heartbeat("error", false);
         $done();
         return;
       }
       var status = response ? Number(response.status) : 0;
       var state = refreshState(status, data);
+      var renewed = false;
       console.log("[CMCC] keepalive " + state + " HTTP " + status);
       if (state === "confirmed" || (state === "unknown" && status === 200 &&
           /(?:^|[,\n]\s*)JSESSIONID=[^;,\s]+/i.test(headerValue(response.headers, "set-cookie")))) {
@@ -210,12 +231,14 @@ function main() {
             if (/(?:^|;\s*)JSESSIONID=/.test(readStore(KEY_TOKEN))) {
               writeStore(KEY_TOKEN, merged);
             }
+            renewed = true;
             console.log("[CMCC] keepalive cookie updated");
           }
         }
       } else if (state === "denied") {
         alertOnce("保活请求被拒绝", "请检查中国移动 App 登录状态，签到结果以活动页为准。");
       }
+      heartbeat(state, renewed || state === "confirmed");
       $done();
     }
   );
