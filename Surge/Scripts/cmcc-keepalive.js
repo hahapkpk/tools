@@ -41,8 +41,8 @@ var RESP_IV = {
   "2": DEFAULT_IV,
   "14": REQ_IV["14"]
 };
-var AUTH_EXPIRED =
-  /^(?:410000|401|403|NOT_LOGIN|LOGIN_EXPIRED|GOTO_LOGIN)$/;
+// 41xxxx 都是网关的鉴权类返回（410000 长时间未操作、410100 会话失效等）
+var AUTH_EXPIRED = /^(?:41\d{4}|401|403|NOT_LOGIN|LOGIN_EXPIRED|GOTO_LOGIN)$/;
 
 function readStore(key) {
   var value = $persistentStore.read(key);
