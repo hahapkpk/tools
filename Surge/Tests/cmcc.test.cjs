@@ -11,11 +11,12 @@ function run(name, store, minutes, overrides = {}) {
     constructor(...args) { super(...(args.length ? args : [at])); }
     static now() { return at; }
   }
-  const logs = [], notes = [], calls = [];
+  const logs = [], notes = [], calls = [], reqs = [];
   let done = 0;
   const http = (o, cb) => {
     assert.equal(o.insecure, false);
     calls.push(o.url);
+    reqs.push(o);
     const reply = (data, headers = {}) => cb(null, {status:200,headers}, data);
     if(o.url===url) return reply(overrides.body || "x".repeat(216),overrides.headers);
     if(o.url.includes("/qwhdsso/login")) return reply('var loginPath = "/qwhdsso/appTokenLogin";');
@@ -35,21 +36,61 @@ function run(name, store, minutes, overrides = {}) {
   vm.runInNewContext(source(name),ctx);
   assert.equal(done,1);
   assert(!JSON.stringify([logs,notes]).includes(secret));
-  return {ctx,logs,notes,calls};
+  return {ctx,logs,notes,calls,reqs};
 }
 const auth = {cmcc_session_token:secret,cmcc_yx:"x",cmcc_user_check_id:"id"};
-const template = {cmcc_refresh_url:url,cmcc_refresh_body:"template",cmcc_refresh_xs:"xs",cmcc_refresh_cookie:"JSESSIONID=a",...auth};
-for(const size of [88,216]) {
-  const {logs,notes} = run("keepalive",{...template},365,{body:"x".repeat(size)});
-  assert(logs.some(x=>x.includes("unknown")));assert.equal(notes.length,0);
-}
-const denied = {body:'{"code":"GOTO_LOGIN"}'};
-const state = {...template};
-assert.equal(run("keepalive",state,365,denied).notes.length,1);
-assert.equal(run("keepalive",state,425,denied).notes.length,0);
-run("keepalive",state,485,{body:'{"code":"000000"}',headers:{"Set-Cookie":"JSESSIONID=b; Path=/"}});
-assert.equal(state.cmcc_session_token,secret);assert.match(state.cmcc_refresh_cookie,/JSESSIONID=b/);
-assert.equal(run("keepalive",{...template,cmcc_refresh_url:"https://example.org"},365).calls.length,0);
+const crypto = require("node:crypto");
+const ENC_KEY = "tVkdaRWRY0ZkV1Vr", IV = "VjFSQ1ZtVkQxRTlP", RESP_KEY = "RYV0hCV1lV25KYVJ";
+const seal = (obj, key = ENC_KEY, iv = IV) => {
+  const c = crypto.createCipheriv("aes-128-cbc", Buffer.from(key, "utf8"), Buffer.from(iv, "utf8"));
+  return c.update(JSON.stringify(obj), "utf8", "base64") + c.final("base64");
+};
+const open = text => {
+  const d = crypto.createDecipheriv("aes-128-cbc", Buffer.from(RESP_KEY, "utf8"), Buffer.from(IV, "utf8"));
+  return JSON.parse(d.update(text, "base64", "utf8") + d.final("utf8"));
+};
+const plainOf = (text, key, iv) => {
+  const d = crypto.createDecipheriv("aes-128-cbc", Buffer.from(key, "utf8"), Buffer.from(iv, "utf8"));
+  return d.update(text, "base64", "utf8") + d.final("utf8");
+};
+const xk = "k".repeat(72);
+const envelope = {xk: xk, tel: "13800000000", t: "JSESSIONID=a", reqBody: {}};
+const template = {cmcc_refresh_url:url,cmcc_refresh_body:seal(envelope),cmcc_refresh_xs:"xs",cmcc_refresh_xqen:"14",cmcc_refresh_cookie:"JSESSIONID=a",...auth};
+
+// 续期成功：签名正确、服务端下发新 JSESSIONID
+const renewed = {...template};
+const okRun = run("keepalive", renewed, 365, {body: seal({retCode:"000000"}, RESP_KEY), headers:{"x-pen":"14","Set-Cookie":"JSESSIONID=b; Path=/, UID=u1"}});
+assert.equal(okRun.notes.length, 0);
+assert.match(renewed.cmcc_refresh_cookie, /JSESSIONID=b/);
+assert(renewed.cmcc_keepalive_renewed_at);
+const signed = okRun.reqs.find(o => o.url === url);
+assert.equal(signed.headers["x-qen"], "14");
+assert.equal(signed.headers.xs, "xs");
+assert.equal(
+  signed.headers["x-sign"],
+  crypto.createHash("md5").update([signed.headers["x-token"], signed.headers["x-time"], signed.headers["x-nonce"], "a"].join("_")).digest("hex")
+);
+assert.equal(
+  plainOf(signed.headers["x-token"], "bAIgvwAuA4tbDr9d", "9791027341711819"),
+  [xk, "/biz-orange/DN/refreshSession", signed.headers["x-time"], signed.headers["x-nonce"]].join("_")
+);
+
+// 会话过期：报一次，不动 cookie
+const expired = {...template};
+const first = run("keepalive", expired, 365, {body: seal({retCode:"410000"}, RESP_KEY), headers:{"x-pen":"14"}});
+assert.equal(first.notes.length, 1);
+assert(first.notes[0][1].includes("会话已过期"));
+assert.equal(run("keepalive", expired, 425, {body: seal({retCode:"410000"}, RESP_KEY), headers:{"x-pen":"14"}}).notes.length, 0);
+assert.equal(expired.cmcc_refresh_cookie, "JSESSIONID=a");
+
+// 模板无法解密：提示重抓，不重放
+const broken = {...template, cmcc_refresh_body:"not-a-cipher"};
+const brokeRun = run("keepalive", broken, 365);
+assert.equal(brokeRun.notes.length, 1);
+assert(brokeRun.logs.some(l => l.includes("decode failed")));
+
+// 模板缺失：跳过并提示一次
+assert.equal(run("keepalive", {cmcc_refresh_url:"https://example.org"}, 365).notes.length, 1);
 const cap = {};
 const request = {url:url+"?v=1",headers:{xs:"x",cookie:"JSESSIONID=a"},body:"x".repeat(160)};
 run("capture",cap,360,{req:{...request,url:url+"Other"}});
@@ -71,8 +112,8 @@ for(const [name,shift] of [["checkin",0],["wedrecharge",10]]) {
   assert.equal(run(name,busy,360).calls.length,0);
 }
 const saved={...auth};
-const first=run("checkin",saved,360);
-assert.equal(first.notes.length,1);assert.equal(saved.cmcc_checkin_date,"20261218");
+const firstCheck=run("checkin",saved,360);
+assert.equal(firstCheck.notes.length,1);assert.equal(saved.cmcc_checkin_date,"20261218");
 assert.equal(run("checkin",saved,390).calls.length,0);
 const pending={...auth};
 assert(run("checkin",pending,360,{pending:true}).notes[0][2].includes("未确认"));
