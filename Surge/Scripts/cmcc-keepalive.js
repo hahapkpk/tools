@@ -8,6 +8,7 @@
  * 请求模板由 cmcc-capture.js 自动保存，不需要手填。
  */
 
+var KEEPALIVE_VERSION = "v3";
 var KEY_REFRESH_URL = "cmcc_refresh_url";
 var KEY_REFRESH_BODY = "cmcc_refresh_body";
 var KEY_REFRESH_XS = "cmcc_refresh_xs";
@@ -293,7 +294,7 @@ function main() {
         KEY_RESULT,
         Math.floor(Date.now() / 1000) + " http" + status + " " + (code || "unreadable")
       );
-      console.log("[CMCC] keepalive http " + status + " code " + (code || "none"));
+      console.log("[CMCC] keepalive " + KEEPALIVE_VERSION + " http " + status + " code " + (code || "none"));
 
       var setCookie = headerValue(response && response.headers, "set-cookie");
       var rotated = /JSESSIONID=/i.test(setCookie);
