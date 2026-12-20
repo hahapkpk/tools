@@ -152,6 +152,29 @@ const syncFail = {};
 run("login-sync", syncFail, 360, {req:loginReq, res:{status:200, headers:{}, body:JSON.stringify({code:"FAILED", msg:"APP登录状态已过期，请重新登录后访问活动~"})}});
 assert.equal(syncFail.cmcc_jwt_token, undefined);
 assert.equal(syncFail.cmcc_kick, undefined);
+assert.equal(syncFail.cmcc_wed_kick, undefined);
+// 一次登录同时给两个补签 cron 打标记
+assert(syncOk.cmcc_wed_kick && syncOk.cmcc_wed_kick === syncOk.cmcc_kick);
+
+// 周三充值日同样走 kick，且标记是两个 key 各一份，互不抢
+const wedModule = read("Modules/CMCC-Wednesday.sgmodule");
+assert(wedModule.includes("移动周三充值补") && wedModule.includes("cronexp=\"2,12,22,32,42,52 * * * *\""));
+const wedArg = {argument:"node=DIRECT&kick=1", script:{type:"cron"}};
+assert.equal(run("wedrecharge", {...auth}, 900, wedArg).calls.length, 0);
+const wedStale = {...auth, cmcc_wed_kick: String(at(900))};
+assert.equal(run("wedrecharge", wedStale, 945, wedArg).calls.length, 0);
+assert.equal(wedStale.cmcc_wed_kick, "");
+const wedDone = {...auth, cmcc_wed_kick: String(at(900)), cmcc_wed_signed_date:"20261218"};
+const wedDoneRun = run("wedrecharge", wedDone, 900, wedArg);
+assert.equal(wedDoneRun.calls.length, 0);
+assert(wedDoneRun.logs.some(l => l.includes("kick signed")));
+assert.equal(wedDone.cmcc_wed_kick, "");
+const wedFail = {...auth, cmcc_wed_kick: String(at(420))};
+const wedFailRun = run("wedrecharge", wedFail, 420, {argument:"node=DIRECT&kick=1", script:{type:"cron"}, loginFail:true});
+assert.equal(wedFailRun.notes.length, 1);
+assert(wedFailRun.notes[0][1].includes("自动补打卡失败"));
+assert.equal(wedFail.cmcc_wed_attempt_count, undefined);
+assert(wedFailRun.logs.some(l => l.includes("kick fired")));
 for(const [name,shift] of [["checkin",0],["wedrecharge",10]]) {
   const saved={}, attempts=[];
   for(let m=360;m<=690;m+=30) {
