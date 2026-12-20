@@ -46,7 +46,8 @@ http-response-jq (?i)^https?:\/\/(?:[a-z0-9-]+\.)+api\.moji\.com\/json\/entrance
 (?i)^https:\/\/cdn\.moji\.com\/adoss\/[^?]+\.(?:jpe?g|png|webp)(?:\?|$) data-type=tiny-gif status-code=200
 (?i)^https:\/\/image\.uczzd\.cn\/ data-type=tiny-gif status-code=200
 (?i)^https:\/\/img-x\.jd\.com\/1280_720 data-type=tiny-gif status-code=200
-(?i)^https?:\/\/(?:[a-z0-9-]+\.)+api\.moji\.com\/shortvideo data-type=text data=" " status-code=200
+# shortvideo 已放行（2026-12-20）：返回空格会让 App 解析失败，
+# 与「启动后刷新有延时」强相关，复盘见 Notion《墨迹天气去广告 · Surge 完整方案》。
 (?i)^https?:\/\/(?:[a-z0-9-]+\.)+api\.moji\.com\/json\/advertising_goods data-type=text data=" " status-code=200
 (?i)^https?:\/\/(?:[a-z0-9-]+\.)+api\.moji\.com\/forum data-type=text data=" " status-code=200
 (?i)^https?:\/\/(?:[a-z0-9-]+\.)+api\.moji\.com\/user\/dynamic_v\d\/json\/someone_interest data-type=text data=" " status-code=200
