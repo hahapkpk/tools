@@ -58,10 +58,36 @@ var leaseKey = "cmcc_activity_lease_v2";
 var scheduled = false;
 var lastSlot = 11 * 60 + 30;
 var nextKey = KEY_ATTEMPT_COUNT + "_next_v2";
+// CMCC-7 在 App 登录成功的瞬间写入 kick，全天的 cron 立刻用最新鲜的凭据补签。
+var kickKey = "cmcc_kick";
+var kickTtl = 30 * 60 * 1000;
+var kickRun = false;
+
+// 只处理 30 分钟内产生的 kick，其余一律清掉，避免半夜补签拿着过期凭据硬跑。
+function armKick() {
+  var at = Number(readStore(kickKey) || 0);
+  writeStore(kickKey, "");
+  if (!at) return false;
+  if (Date.now() - at > kickTtl) {
+    log("kick stale");
+    return false;
+  }
+  if (readStore(KEY_SIGNED_DATE) === today() && readStore(KEY_CLAIM_DATE) === today()) {
+    log("kick signed");
+    return false;
+  }
+  // kick 不占用定时重试的 5 次预算。
+  scheduled = false;
+  log("kick fired");
+  return true;
+}
+
 function startRun() {
   var args = parseArgument(typeof $argument === "undefined" ? "" : $argument);
   scheduled = args.scheduled === "1" ||
     (!args.scheduled && typeof $script !== "undefined" && $script.type === "cron");
+  kickRun = args.kick === "1";
+  if (kickRun && !armKick()) return finish();
   var now = Date.now();
   var date = new Date(now);
   var minute = date.getHours() * 60 + date.getMinutes();
@@ -88,7 +114,7 @@ var finished = false;
 
 function log(message) {
   // Only fixed event labels may leave the script.
-  var match = /^(login (?:jwt|token) (?:success|failed)|retry attempt \d+\/\d+|result (?:success|failure|already)|FINAL FAIL|RETRY|markstatus GOTO_LOGIN|QWHD_SESSION_TOKEN captured|activity page opened|今日已签到|今日已打卡|refreshSession (?:confirmed|unknown|denied|failed|transport)|[0-5]\/[45] [a-zA-Z]+)/.exec(message);
+  var match = /^(login (?:jwt|token) (?:success|failed)|retry attempt \d+\/\d+|result (?:success|failure|already)|FINAL FAIL|RETRY|kick (?:fired|stale|signed)|markstatus GOTO_LOGIN|QWHD_SESSION_TOKEN captured|activity page opened|今日已签到|今日已打卡|refreshSession (?:confirmed|unknown|denied|failed|transport)|[0-5]\/[45] [a-zA-Z]+)/.exec(message);
   if (match) console.log("[CMCC] " + match[0]);
 }
 
@@ -161,7 +187,7 @@ function fail(step, reason, detail) {
   if (LOGIN_EXPIRED.test(String(reason) + " " + String(detail))) {
     loginExpiredNotice();
   }
-  if (!isFinalRetry()) {
+  if (!kickRun && !isFinalRetry()) {
     log(
       "RETRY " +
         message +
@@ -170,7 +196,7 @@ function fail(step, reason, detail) {
     finish();
     return;
   }
-  failNow(step, reason, detail);
+  failNow(step, reason, detail, kickRun ? "自动补签失败" : "");
 }
 
 function notifySigned(date, subtitle, lines) {

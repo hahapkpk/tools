@@ -16,6 +16,8 @@ var KEY_CHECK_ID = "cmcc_user_check_id";
 var KEY_LOGIN_PAGE = "cmcc_login_page_url";
 var KEY_SYNC_AT = "cmcc_login_sync_at";
 var KEY_REFRESH_COOKIE = "cmcc_refresh_cookie";
+// 由「移动签到补」消费：登录成功即补签，不再依赖固定 6-11 点的定时窗口。
+var KEY_KICK = "cmcc_kick";
 var LOGIN_RE = /^https:\/\/wx\.10086\.cn\/qwhdsso\/appTokenLogin(?:\?|$)/;
 
 function readValue(key) {
@@ -129,9 +131,14 @@ function main() {
   var data =
     json && json.data && typeof json.data === "object" ? json.data : {};
   var stored = [];
+  var kicked = false;
 
   if (code === "SUCCESS") {
-    if (writeValue(KEY_JWT, data.jwt || (json && json.jwt))) stored.push("jwt");
+    if (writeValue(KEY_JWT, data.jwt || (json && json.jwt))) {
+      stored.push("jwt");
+      // 凭据刚刷新，立刻让全天候的「移动签到补」跑一次。
+      kicked = writeValue(KEY_KICK, String(Date.now()));
+    }
     var token = String(data.token || "");
     if (token && /JSESSIONID=|ticketID=/.test(token) &&
         writeValue(KEY_TOKEN, token)) {
@@ -161,7 +168,8 @@ function main() {
     "[CMCC] login response sync: " +
       (stored.join(",") || "no-credential") +
       " code=" + (code || "-") +
-      " HTTP " + status
+      " HTTP " + status +
+      (kicked ? " kick" : "")
   );
   $done({});
 }

@@ -31,7 +31,7 @@ function run(name, store, minutes, overrides = {}) {
   };
   const ctx = {Date:Clock,console:{log:m=>logs.push(m)},$notification:{post:(...a)=>notes.push(a)},
     $persistentStore:{read:k=>store[k],write:(v,k)=>{store[k]=v;return true}},
-    $argument:"node=DIRECT&scheduled=1",$request:overrides.req,$done:()=>done++,
+    $argument:overrides.argument || "node=DIRECT&scheduled=1",$request:overrides.req,$response:overrides.res,$script:overrides.script,$done:()=>done++,
     $httpClient:{get:http,post:http}};
   vm.runInNewContext(source(name),ctx);
   assert.equal(done,1);
@@ -113,6 +113,45 @@ const profile=read("Modules/CMCC.sgmodule");
 const pattern=new RegExp(profile.match(/CMCC-4 .*?pattern=([^,]+)/)[1]);
 assert(pattern.test(request.url)&&!pattern.test(url+"Other")&&!pattern.test(url.replace("https:","http:")));
 assert(read("Modules/CMCC-Wednesday.sgmodule").includes('cronexp="10,40 6-11 * * *"'));
+assert(profile.includes("移动签到补") && profile.includes("argument=node=DIRECT&kick=1"));
+
+// kick：App 登录成功的瞬间打标记，全天候 cron 用最新鲜的凭据补签，不占 5 次重试预算
+const at = m => new Date(2026, 11, 18, 0, m).getTime();
+const kicked = {...auth, cmcc_kick: String(at(900))};
+const kickRun = run("checkin", kicked, 900, {argument:"node=DIRECT&kick=1", script:{type:"cron"}});
+assert.equal(kickRun.notes.length, 1);
+assert.equal(kicked.cmcc_checkin_date, "20261218");
+assert.equal(kicked.cmcc_kick, "");
+assert.equal(kicked.cmcc_attempt_count, "0");   // 成功签到只清零，kick 不递增重试预算
+assert(kickRun.logs.some(l => l.includes("[CMCC] kick fired")));
+// 超过 30 分钟的 kick 作废，绝不拿着过期凭据硬跑
+const stale = {...auth, cmcc_kick: String(at(900))};
+assert.equal(run("checkin", stale, 945, {argument:"node=DIRECT&kick=1"}).calls.length, 0);
+assert.equal(stale.cmcc_kick, "");
+assert.equal(stale.cmcc_attempt_count, undefined);
+// 没有 kick 时空跑：一次读库就退出，不发请求
+assert.equal(run("checkin", {...auth}, 900, {argument:"node=DIRECT&kick=1"}).calls.length, 0);
+// 今天已签完：kick 直接作废
+const signedKick = {...auth, cmcc_kick: String(at(900)), cmcc_checkin_date:"20261218", cmcc_claim_date:"20261218"};
+assert.equal(run("checkin", signedKick, 900, {argument:"node=DIRECT&kick=1"}).calls.length, 0);
+assert.equal(signedKick.cmcc_kick, "");
+// kick 失败立刻通知（窗口内也是），文案区分自动补签
+const kickFail = {...auth, cmcc_kick: String(at(420))};
+const kickFailRun = run("checkin", kickFail, 420, {argument:"node=DIRECT&kick=1", script:{type:"cron"}, loginFail:true});
+assert.equal(kickFailRun.notes.length, 1);
+assert(kickFailRun.notes[0][1].includes("自动补签失败"));
+assert.equal(kickFail.cmcc_attempt_count, undefined);
+assert.equal(kickFail.cmcc_login_alert_date, undefined);
+// 登录响应同步：SUCCESS 写 kick，FAILED 不写
+const loginReq = {url:"https://wx.10086.cn/qwhdsso/appTokenLogin?sid=1"};
+const syncOk = {};
+run("login-sync", syncOk, 360, {req:loginReq, res:{status:200, headers:{}, body:JSON.stringify({code:"SUCCESS", data:{jwt:"jwt-value", userCheckId:"id", url:"https://wx.10086.cn/activity"}})}});
+assert.equal(syncOk.cmcc_jwt_token, "jwt-value");
+assert.equal(syncOk.cmcc_kick, String(at(360)));
+const syncFail = {};
+run("login-sync", syncFail, 360, {req:loginReq, res:{status:200, headers:{}, body:JSON.stringify({code:"FAILED", msg:"APP登录状态已过期，请重新登录后访问活动~"})}});
+assert.equal(syncFail.cmcc_jwt_token, undefined);
+assert.equal(syncFail.cmcc_kick, undefined);
 for(const [name,shift] of [["checkin",0],["wedrecharge",10]]) {
   const saved={}, attempts=[];
   for(let m=360;m<=690;m+=30) {
