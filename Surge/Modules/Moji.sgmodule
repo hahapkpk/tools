@@ -20,6 +20,12 @@ DOMAIN-SUFFIX,mobads.baidu.com,REJECT
 DOMAIN-SUFFIX,dsp-x.jd.com,REJECT
 DOMAIN-SUFFIX,ctobsnssdk.com,REJECT
 DOMAIN,cfgc.zztfly.com,REJECT
+# --- 2026-12-22 补齐：这些规则曾从 profile 消失导致开屏复燃 + 新抓到的 SDK 通道 ---
+DOMAIN-SUFFIX,sdk.e.qq.com,REJECT
+DOMAIN-SUFFIX,sdkquic.e.qq.com,REJECT
+DOMAIN-SUFFIX,lf-cdn-tos.bytescm.com,REJECT
+DOMAIN-SUFFIX,sf3-fe-tos.pglstatp-toutiao.com,REJECT
+DOMAIN-SUFFIX,sf6-fe-tos.pglstatp-toutiao.com,REJECT
 
 [MITM]
 hostname = %APPEND% *.api.moji.com, tnc*-*.zijieapi.com, adlaunch.moji.com, cdn.moji.com, ads.mojicdn.com, dsp-x.jd.com, opehs.tanx.com, img1.360buyimg.com, img2.360buyimg.com, ilce.alicdn.com, a1.alibabausercontent.com, content-understand-strategy.sm.cn, image.uczzd.cn, img-x.jd.com
@@ -29,12 +35,17 @@ hostname = %APPEND% *.api.moji.com, tnc*-*.zijieapi.com, adlaunch.moji.com, cdn.
 # Surge 会静默执行空脚本（logbook 里 result: {}），极易误判成"规则没生效"。
 墨迹生活圈短路 = type=http-request,pattern=^https?://vdo\.api\.moji\.com/shortvideo/,timeout=10,script-path=https://cdn.jsdelivr.net/gh/hahapkpk/tools@4c69663366fb775973998e2004d079134131816f/Surge/Scripts/moji-shortvideo-mock.js
 墨迹飞卡清空 = type=http-response,pattern=^https?://fcard\.api\.moji\.com/flycard/flyCard(?:\?|$),requires-body=true,binary-body-mode=true,timeout=10,script-path=https://cdn.jsdelivr.net/gh/hahapkpk/tools@4c69663366fb775973998e2004d079134131816f/Surge/Scripts/moji-flycard-empty.js
+墨迹素材拦截 = type=http-request,pattern=^https?://(?:cdn\.moji\.com/adoss/|img1\.360buyimg\.com/|img2\.360buyimg\.com/|ilce\.alicdn\.com/|a1\.alibabausercontent\.com/|content-understand-strategy\.sm\.cn/|image\.uczzd\.cn/|img-x\.jd\.com/),timeout=10,script-path=https://cdn.jsdelivr.net/gh/hahapkpk/tools@0d023b830b0c98b34538ea57cc2569cb02654077/Surge/Scripts/moji-block-ad-assets.js
 
 [Body Rewrite]
 http-response-jq (?i)^https?:\/\/(?:mcscnf\.api\.moji\.com\/json\/(?:windex\/getTopConfig|mcity\/getMcityBanner)|meqt\.api\.moji\.com\/json\/pinpoint\/home_tips_v[23])\/?(?:\?|$) 'def sci: any(.. | strings; contains("气象科普") or contains("天气科普") or contains("冻到冒烟") or . == "科普"); def clean: if type == "array" then map(select(sci|not)) elif sci then null else . end; if type == "object" then (if (.configs|type)=="array" then .configs |= clean else . end) | (if has("banner") then .banner |= clean else . end) | (if has("topPic") then .topPic |= clean else . end) | (if has("midleTips") then .midleTips |= clean else . end) | (if has("tips") and (.tips|type)=="string" and (.tips|sci) then .tips="" else . end) else . end'
 http-response-jq (?i)^https?:\/\/(?:[a-z0-9-]+\.)+api\.moji\.com\/json\/entrance\/list '.entrance_region_res_list |= map(select((.region_name // "") | (contains("banner") or contains("游戏电商") or contains("推广位") or contains("气象科普") or contains("天气科普")) | not))'
 
 [Map Local]
+# ⚠ 2026-12-22 设备实测：本节规则全部不命中——cdn.moji.com/adoss/*.png 仍返回
+# 5418 字节真实图片（本该是 43 字节 1px GIF），http_probe 也照常打到真实服务器。
+# 素材拦截已改由 [Script] 的「墨迹素材拦截」（http-request 短路 abort）接管。
+# 以下仅作历史留档，不要再往这里加规则。
 (?i)^https?:\/\/cdn\.moji\.com\/adlink\/splash(?:\/|\?|$) data-type=text data="" status-code=204
 (?i)^https?:\/\/ads\.mojicdn\.com(?:\/|\?|$) data-type=text data="" status-code=204
 (?i)^https?:\/\/adlaunch\.moji\.com(?:\/|$) data-type=text data="" status-code=204
