@@ -21,7 +21,7 @@ http://107.150.60.122/live/cctv2hd.m3u8
 #EXTINF:-1 group-title="央视频道（待车机验证）" tvg-logo="https://i.imgur.com/iFlkIuw.png",CCTV-3
 http://173.208.234.146/live/cctv3.m3u8
 #EXTINF:-1 group-title="央视频道（待车机验证）" tvg-logo="https://gitee.com/mytv-android/myTVlogo/raw/main/img/CCTV4.png",CCTV-4
-http://104.152.209.49:8181/720p/cctv4.m3u8
+https://shangyan-livod-cdn.cmsrict.com/gitv_live/G_CCTV-4-HQ/G_CCTV-4-HQ.m3u8
 #EXTINF:-1 group-title="央视频道（待车机验证）" tvg-logo="https://gitee.com/mytv-android/myTVlogo/raw/main/img/CCTV5.png",CCTV-5
 http://104.152.209.49:8181/720p/cctv5p.m3u8
 #EXTINF:-1 group-title="央视频道（待车机验证）" tvg-logo="https://i.imgur.com/OK8mdJV.png",CCTV-5+
@@ -38,7 +38,7 @@ http://107.150.60.122/live/cctv9hd.m3u8
 http://173.208.234.146/live/cctv10.m3u8
 #EXTINF:-1 group-title="央视频道" tvg-logo="https://i.imgur.com/CjOWx7L.png",CCTV-11
 http://cd-live-stream.news.cctvplus.com/live/smil:CHANNEL1.smil/chunklist_w744036192_b1000000.m3u8
-#EXTINF:-1 group-title="央视频道（待车机验证）" tvg-logo="https://i.imgur.com/3yTuiOM.png",CCTV-12
+#EXTINF:-1 group-title="央视频道（待车机验证）" tvg-logo="https://tb.zbds.top/logo/CCTV12.png",CCTV-12
 http://192.151.150.154/live/cctv12hd.m3u8
 #EXTINF:-1 group-title="央视频道（待车机验证）" tvg-logo="https://i.imgur.com/c5SXW7i.png",CCTV-14
 http://107.150.60.122/live/cctv14hd.m3u8
@@ -52,23 +52,23 @@ http://173.208.212.130:8181/1080p/cctv17hd.m3u8
 http://hlsal-ldvt.qing.mgtv.com/nn_live/nn_x64/Y2RuZXhfaWQ9YWxfaGxzX2xkdnQmZT02OTE0NjA0JnY9MSZpZD1ITldTWkdTVCZzPTcwN2RiYTc2YzJjNmJmMTQ4MmUyZGYzOWU2NWM3YWFi/HNWSZGST.m3u8
 #EXTINF:-1 group-title="常看卫视" tvg-logo="https://tb.zbds.top/logo/湖南卫视.png",湖南卫视
 http://hlsal-ldvt.qing.mgtv.com/nn_live/nn_x64/dWlwPTEyNy4wLjAuMSZ1aWQ9cWluZy1jbXMmbm5fdGltZXpvbmU9OCZjZG5leF9pZD1hbF9obHNfbGR2dCZ1dWlkPTliODY4NmU5ZTM2YzYwMmMmZT02OTE0NjA0JnY9MSZpZD1ITldTWkdTVCZzPTcwN2RiYTc2YzJjNmJmMTQ4MmUyZGYzOWU2NWM3YWFi/HNWSZGST.m3u8
-#EXTINF:-1 group-title="常看卫视" tvg-logo="https://tb.zbds.top/logo/浙江卫视.png",浙江卫视
+#EXTINF:-1 group-title="常看卫视" tvg-logo="https://www.xn--rgv465a.top/tvlogo/浙江卫视.png",浙江卫视
 http://ali-xwl.cztv.com/live/channel011080Plxw.m3u8
 #EXTINF:-1 group-title="常看卫视（待车机验证）" tvg-logo="https://gitee.com/mytv-android/myTVlogo/raw/main/img/江苏卫视.png",江苏卫视
 https://shangyan-livod-cdn.cmsrict.com/gitv_live/G_JIANGSU-HQ/G_JIANGSU-HQ.m3u8
-#EXTINF:-1 group-title="常看卫视（待车机验证）" tvg-logo="https://gitee.com/suxuang/logo/raw/master/mylogo/东方卫视4K.png",东方卫视
+#EXTINF:-1 group-title="常看卫视（待车机验证）" tvg-logo="https://gitee.com/suxuang/logo/raw/master/mylogo/东方卫视.png",东方卫视
 https://shangyan-livod-cdn.cmsrict.com/gitv_live/G_DONGFANG-HQ/G_DONGFANG-HQ.m3u8
 #EXTINF:-1 group-title="常看卫视（待车机验证）" tvg-logo="https://gitee.com/mytv-android/myTVlogo/raw/main/img/山东卫视.png",山东卫视
 http://shangyan-livod-cdn.cmsrict.com/gitv_live/G_SHANDONG-HQ/G_SHANDONG-HQ.m3u8
-#EXTINF:-1 group-title="常看卫视（待车机验证）" tvg-logo="https://gitee.com/mytv-android/myTVlogo/raw/main/img/安徽卫视.png",安徽卫视
+#EXTINF:-1 group-title="常看卫视（待车机验证）" tvg-logo="https://gcore.jsdelivr.net/gh/yuanzl77/TVlogo@master/png/安徽卫视.png",安徽卫视
 https://shangyan-livod-cdn.cmsrict.com/gitv_live/G_ANHUI-HQ/G_ANHUI-HQ.m3u8
 #EXTINF:-1 group-title="常看卫视（待车机验证）" tvg-logo="https://gitee.com/mytv-android/myTVlogo/raw/main/img/湖北卫视.png",湖北卫视
 http://173.208.212.130:8181/1080p/hbwshd.m3u8
 #EXTINF:-1 group-title="常看卫视（待车机验证）" tvg-logo="https://gitee.com/mytv-android/myTVlogo/raw/main/img/深圳卫视.png",深圳卫视
 http://173.208.212.130:8181/1080p/szwshd.m3u8
 #EXTINF:-1 group-title="常看卫视（待车机验证）" tvg-logo="https://gitee.com/mytv-android/myTVlogo/raw/main/img/天津卫视.png",天津卫视
-http://60.13.52.236:65500/newlive/live/hls/28/live.m3u8
-#EXTINF:-1 group-title="常看卫视（待车机验证）" tvg-logo="https://www.xn--rgv465a.top/tvlogo/四川卫视.png",四川卫视
+http://59.172.112.202:8000/hls/26/index.m3u8
+#EXTINF:-1 group-title="常看卫视（待车机验证）" tvg-logo="https://gitee.com/mytv-android/myTVlogo/raw/main/img/四川卫视.png",四川卫视
 http://107.150.60.122/live/scws4k.m3u8
 #EXTINF:-1 group-title="常看卫视（待车机验证）" tvg-logo="https://gitee.com/mytv-android/myTVlogo/raw/main/img/重庆卫视.png",重庆卫视
 https://shangyan-livod-cdn.cmsrict.com/gitv_live/G_CHONGQING-HQ/G_CHONGQING-HQ.m3u8
