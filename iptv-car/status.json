@@ -1,7 +1,7 @@
 {
-  "updated_at_utc": "2026-12-22T00:40:13+00:00",
-  "channel_count": 31,
-  "stream_count": 39,
+  "updated_at_utc": "2026-12-22T14:07:22+00:00",
+  "channel_count": 30,
+  "stream_count": 37,
   "priority_channels": {
     "CCTV-1": {
       "verified": 0,
@@ -25,11 +25,11 @@
     },
     "CCTV-5": {
       "verified": 0,
-      "unverified_fallback": 0
+      "unverified_fallback": 1
     },
     "CCTV-5+": {
-      "verified": 1,
-      "unverified_fallback": 0
+      "verified": 0,
+      "unverified_fallback": 1
     },
     "CCTV-6": {
       "verified": 0,
@@ -52,8 +52,8 @@
       "unverified_fallback": 1
     },
     "CCTV-11": {
-      "verified": 0,
-      "unverified_fallback": 1
+      "verified": 1,
+      "unverified_fallback": 0
     },
     "CCTV-12": {
       "verified": 0,
@@ -80,7 +80,7 @@
       "unverified_fallback": 0
     },
     "浙江卫视": {
-      "verified": 2,
+      "verified": 1,
       "unverified_fallback": 0
     },
     "江苏卫视": {
@@ -93,11 +93,11 @@
     },
     "北京卫视": {
       "verified": 0,
-      "unverified_fallback": 1
+      "unverified_fallback": 0
     },
     "广东卫视": {
       "verified": 0,
-      "unverified_fallback": 1
+      "unverified_fallback": 0
     },
     "山东卫视": {
       "verified": 0,
@@ -133,22 +133,22 @@
     }
   },
   "verification": {
-    "verified_entries": 5,
-    "unverified_fallback_entries": 34,
-    "rejected_candidates": 204,
-    "candidate_urls": 209,
+    "verified_entries": 4,
+    "unverified_fallback_entries": 33,
+    "rejected_candidates": 220,
+    "candidate_urls": 224,
     "rejected_reasons": {
-      "fetch_error": 90,
-      "segment_failed": 57,
-      "slow": 45,
-      "short_sample": 3,
-      "http_404": 2,
+      "fetch_error": 93,
+      "slow": 59,
+      "segment_failed": 53,
+      "short_sample": 6,
       "high_latency": 2,
+      "http_404": 2,
       "not_live": 1,
+      "unsafe_child": 1,
       "http_502": 1,
       "http_500": 1,
-      "http_403": 1,
-      "timeout": 1
+      "http_403": 1
     },
     "min_speed_kib_s": 280,
     "max_start_latency_s": 4,
@@ -157,22 +157,22 @@
   "sources": [
     {
       "source": "OrangeWay520",
-      "downloaded": 403,
+      "downloaded": 400,
       "status": "ok"
     },
     {
       "source": "Lightconer",
-      "downloaded": 504,
+      "downloaded": 501,
       "status": "ok"
     },
     {
       "source": "Chaniug",
-      "downloaded": 196,
+      "downloaded": 190,
       "status": "ok"
     },
     {
       "source": "iptv-org",
-      "downloaded": 137,
+      "downloaded": 138,
       "status": "ok"
     }
   ],
