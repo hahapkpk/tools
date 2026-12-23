@@ -87,5 +87,10 @@
   store.write(JSON.stringify(arr), "jd_probe");
   store.write(String(Date.now()), "jd_probe_ts");
 
+  // ---- 3. 最新一份「任务列表」请求单独存一份（jd-bean-checkin.js 靠它拿新鲜 h5st）----
+  if (fn === "bff_rightsCenter_jdInteractTask" && entry.method === "POST" && entry.body) {
+    store.write(JSON.stringify(entry), "jd_tpl");
+  }
+
   $done({});
 })();
