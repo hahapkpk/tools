@@ -644,6 +644,7 @@ function attemptDraw() {
       return waitAgain(300);
     }
     if (code === "160002") return markDone("noStock");
+    if (code === "160003") return markDone("already"); // 已参与过秒杀活动
     log("draw code " + code);
     return waitAgain(FAIL_WAIT_MS);
   });
