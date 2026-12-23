@@ -22,12 +22,8 @@
 
 (function () {
   var store = $persistentStore;
-  var arg = "";
-  try { arg = String($argument || ""); } catch (e) { arg = ""; }
-  var dry = /(?:^|&)dry=1(?:&|$)/.test(arg);
-  var maxTasks = 4;
-  var mm = arg.match(/(?:^|&)max=(\d+)(?:&|$)/);
-  if (mm) maxTasks = Number(mm[1]) || maxTasks;
+  var dry = String(store.read("jd_bean_dry") || "") === "1";
+  var maxTasks = Number(store.read("jd_bean_max") || "") || 3;
 
   function log(s) { console.log("[JDBEAN] " + s); }
   function noti(sub, text) {
