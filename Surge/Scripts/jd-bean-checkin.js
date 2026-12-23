@@ -55,7 +55,9 @@
     return m ? m[1] : "";
   }
 
-  var tpl = latestByFn("bff_rightsCenter_jdInteractTask");
+  var tpl = null;
+  try { tpl = JSON.parse(store.read("jd_tpl") || "null"); } catch (e) { tpl = null; }
+  if (!tpl || !tpl.body) tpl = latestByFn("bff_rightsCenter_jdInteractTask");
   if (!tpl) {
     log("no jdInteractTask template in probe");
     $done({ skip: "no-template" });
