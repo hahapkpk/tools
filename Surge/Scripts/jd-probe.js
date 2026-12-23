@@ -1,8 +1,8 @@
 /**
- * JD 签到探针 (Surge http-request script)
+ * JD 京豆探针 (Surge http-request script)
  *
- * 作用：把 京东 App 打到 api.m.jd.com/client.action 的真实请求
- *      （functionId / 完整 URL / 请求体 / 关键请求头 / Cookie 是否存在）
+ * 作用：把 京东 App 打到 api.m.jd.com 的真实请求
+ *      （functionId / 完整 URL（含 h5st）/ 请求体 / 关键请求头 / Cookie 是否存在）
  *      收进 $persistentStore 的环形缓冲，供之后用 evaluate_script 读出，
  *      再用 $httpClient 现场重放验证，最后固化成 cron 脚本。
  *
@@ -14,7 +14,7 @@
 
 (function () {
   var REQ = $request || {};
-  var url = REQ.url || "";
+  var url = String(REQ.url || "");
   var hdr = REQ.headers || {};
   var store = $persistentStore;
 
@@ -26,6 +26,15 @@
     return "";
   }
 
+  function qpH5st() {
+    var m = url.match(/[?&]h5st=([^&]*)/);
+    return m ? m[1] : "";
+  }
+  function qpEid() {
+    var m = url.match(/[?&]x-api-eid-token=([^&]*)/);
+    return m ? m[1] : "";
+  }
+
   var cookie = pick("Cookie");
   var ptKey = (cookie.match(/(?:^|;\s*)pt_key=([^;]+)/) || [])[1] || "";
   var ptPin = (cookie.match(/(?:^|;\s*)pt_pin=([^;]+)/) || [])[1] || "";
@@ -34,27 +43,35 @@
   if (ptKey) {
     store.write(ptKey, "jd_pt_key");
     store.write(ptPin || "", "jd_pt_pin");
+    store.write(cookie, "jd_cookie");
     store.write(String(Date.now()), "jd_cookie_ts");
   }
 
-  // ---- 2. 请求记录：环形缓冲，按 functionId+body 去重，最多 40 条 ----
+  // ---- 2. 请求记录：环形缓冲，按 functionId+body 去重，最多 60 条 ----
   var fn = "unknown";
   var m = url.match(/[?&]functionId=([^&]*)/);
   if (m) {
     try { fn = decodeURIComponent(m[1]); } catch (e) { fn = m[1]; }
+  }
+  var rawFn = (REQ.body && String(REQ.body)) || "";
+  var bm = rawFn.match(/(?:^|&)functionId=([^&]*)/);
+  if (bm && fn === "unknown") {
+    try { fn = decodeURIComponent(bm[1]); } catch (e) { fn = bm[1]; }
   }
 
   var entry = {
     t: Date.now(),
     fn: fn,
     method: REQ.method || "",
-    url: String(url).slice(0, 1200),
-    body: String(REQ.body || "").slice(0, 1600),
-    ua: pick("User-Agent").slice(0, 220),
-    referer: pick("Referer").slice(0, 220),
+    url: url.slice(0, 6000),
+    body: String(REQ.body || "").slice(0, 4000),
+    ua: pick("User-Agent").slice(0, 260),
+    referer: pick("Referer").slice(0, 260),
     ctype: pick("Content-Type").slice(0, 120),
     cookieLen: cookie.length,
-    hasKey: !!ptKey
+    hasKey: !!ptKey,
+    h5st: qpH5st().slice(0, 2500),
+    eid: qpEid().slice(0, 260)
   };
 
   var arr = [];
@@ -65,7 +82,7 @@
     return !(x && x.fn === entry.fn && x.body === entry.body);
   });
   arr.push(entry);
-  if (arr.length > 40) arr = arr.slice(arr.length - 40);
+  if (arr.length > 60) arr = arr.slice(arr.length - 60);
 
   store.write(JSON.stringify(arr), "jd_probe");
   store.write(String(Date.now()), "jd_probe_ts");
