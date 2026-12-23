@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-22T23:10:57+00:00",
+  "updated_at_utc": "2026-12-23T06:05:22+00:00",
   "channel_count": 30,
   "stream_count": 37,
   "priority_channels": {
@@ -21,7 +21,7 @@
     },
     "CCTV-4": {
       "verified": 0,
-      "unverified_fallback": 1
+      "unverified_fallback": 0
     },
     "CCTV-5": {
       "verified": 0,
@@ -52,8 +52,8 @@
       "unverified_fallback": 1
     },
     "CCTV-11": {
-      "verified": 1,
-      "unverified_fallback": 0
+      "verified": 0,
+      "unverified_fallback": 1
     },
     "CCTV-12": {
       "verified": 0,
@@ -93,11 +93,11 @@
     },
     "北京卫视": {
       "verified": 0,
-      "unverified_fallback": 0
+      "unverified_fallback": 1
     },
     "广东卫视": {
       "verified": 0,
-      "unverified_fallback": 0
+      "unverified_fallback": 1
     },
     "山东卫视": {
       "verified": 0,
@@ -125,7 +125,7 @@
     },
     "重庆卫视": {
       "verified": 0,
-      "unverified_fallback": 1
+      "unverified_fallback": 0
     },
     "辽宁卫视": {
       "verified": 0,
@@ -133,22 +133,22 @@
     }
   },
   "verification": {
-    "verified_entries": 4,
-    "unverified_fallback_entries": 33,
-    "rejected_candidates": 211,
-    "candidate_urls": 215,
+    "verified_entries": 3,
+    "unverified_fallback_entries": 34,
+    "rejected_candidates": 179,
+    "candidate_urls": 182,
     "rejected_reasons": {
-      "fetch_error": 91,
-      "slow": 57,
-      "segment_failed": 48,
-      "short_sample": 7,
+      "fetch_error": 83,
+      "segment_failed": 41,
+      "slow": 39,
+      "timeout": 6,
+      "high_latency": 2,
       "http_404": 2,
-      "high_latency": 1,
-      "not_live": 1,
-      "unsafe_child": 1,
+      "not_live": 2,
       "http_502": 1,
       "http_500": 1,
-      "http_403": 1
+      "http_403": 1,
+      "short_sample": 1
     },
     "min_speed_kib_s": 280,
     "max_start_latency_s": 4,
@@ -157,17 +157,17 @@
   "sources": [
     {
       "source": "OrangeWay520",
-      "downloaded": 381,
+      "downloaded": 408,
       "status": "ok"
     },
     {
       "source": "Lightconer",
-      "downloaded": 468,
+      "downloaded": 471,
       "status": "ok"
     },
     {
       "source": "Chaniug",
-      "downloaded": 190,
+      "downloaded": 208,
       "status": "ok"
     },
     {
