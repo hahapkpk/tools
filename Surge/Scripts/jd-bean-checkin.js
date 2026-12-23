@@ -61,6 +61,13 @@
     $done({ skip: "no-template" });
     return;
   }
+  // 只在这份 h5st 还新鲜时干活（实测 h5st 过 5-10 分钟就回 1714001 请稍后再试）
+  var ageS = (Date.now() - (tpl.t || 0)) / 1000;
+  if (!dry && ageS > 240) { console.log("[JDBEAN] skip: h5st age " + Math.round(ageS) + "s"); $done({ skip: "stale" }); return; }
+  var lastTs = Number(store.read("jd_bean_last_ts") || 0) || 0;
+  if (!dry && Date.now() - lastTs < 8 * 60000) { console.log("[JDBEAN] skip: ran recently"); $done({ skip: "recent" }); return; }
+  store.write(String(Date.now()), "jd_bean_last_ts");
+
   var h5st = pget(tpl.body, "h5st");
   var eid = pget(tpl.body, "x-api-eid-token");
   var headers = {
