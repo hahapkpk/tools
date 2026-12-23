@@ -22,7 +22,8 @@
 
 (function () {
   var store = $persistentStore;
-  var arg = String($argument || "");
+  var arg = "";
+  try { arg = String($argument || ""); } catch (e) { arg = ""; }
   var dry = /(?:^|&)dry=1(?:&|$)/.test(arg);
   var maxTasks = 4;
   var mm = arg.match(/(?:^|&)max=(\d+)(?:&|$)/);
