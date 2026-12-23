@@ -11,13 +11,14 @@
  * rdStatus（抽奖模块状态机）：
  *   1 = 立即开抢（可抽）      3 = 已抢到，福利二选一待领取
  *   0/4/5 = 已领取 / 去使用   2 = 未中奖        10 = 已锁定（等同已领取）
- *   6/7 = 未到点（倒计时，周三 8 点开；新疆/西藏 10 点）
+ *   6/7 = 未到点（倒计时，周三 9 点整开抢）
  *
  * 运行方式：
- *   - 周三 7:59:50 由 cron 触发：先完成 SSO 登录 → 打开活动页拿会话 cookie →
- *     轮询 queryDrawPrizeNewInfo，服务器时间一到 8:00 且 rdStatus=1 立即 drawPrizeNew，
+ *   - 周三 8:59:50 由 cron 触发：先完成 SSO 登录 → 打开活动页拿会话 cookie →
+ *     轮询 queryDrawPrizeNewInfo，服务器时间一到 9:00:00 且 rdStatus=1 立即 drawPrizeNew，
  *     中奖后自动选一组（默认 groupId 最小，可用 argument group=N 指定）receivePrizeNew；
- *   - 8:03-10:53 每 10 分钟由兜底 cron 再试（当日已完成会直接跳过）。
+ *   - 9:03-11:53 每 10 分钟由兜底 cron 再试（当日已完成会直接跳过）；
+ *   - 开抢时间默认 9:00（province 891/991 为 10:00），可用 argument hour=N 覆盖。
  */
 
 var DEFAULT_ACTIVITY_ID = "1024101716";
@@ -580,10 +581,18 @@ function summarize(coupons) {
     .join("；");
 }
 
+function startHour() {
+  var raw = toText(args.hour);
+  if (raw) {
+    var h = Number(raw);
+    if (isFinite(h) && h >= 0 && h < 24) return Math.floor(h);
+  }
+  return settings.provinceCode === "891" || settings.provinceCode === "991" ? 10 : 9;
+}
+
 function startTime(curMs) {
   var d = new Date(curMs);
-  var hour = settings.provinceCode === "891" || settings.provinceCode === "991" ? 10 : 8;
-  d.setHours(hour, 0, 0, 0);
+  d.setHours(startHour(), 0, 0, 0);
   return d.getTime();
 }
 
