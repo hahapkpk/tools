@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-23T06:05:22+00:00",
+  "updated_at_utc": "2026-12-23T13:53:28+00:00",
   "channel_count": 30,
   "stream_count": 37,
   "priority_channels": {
@@ -8,8 +8,8 @@
       "unverified_fallback": 4
     },
     "CCTV-13": {
-      "verified": 0,
-      "unverified_fallback": 4
+      "verified": 1,
+      "unverified_fallback": 3
     },
     "CCTV-2": {
       "verified": 0,
@@ -112,8 +112,8 @@
       "unverified_fallback": 1
     },
     "深圳卫视": {
-      "verified": 0,
-      "unverified_fallback": 1
+      "verified": 1,
+      "unverified_fallback": 0
     },
     "天津卫视": {
       "verified": 0,
@@ -133,21 +133,20 @@
     }
   },
   "verification": {
-    "verified_entries": 3,
-    "unverified_fallback_entries": 34,
-    "rejected_candidates": 179,
+    "verified_entries": 5,
+    "unverified_fallback_entries": 32,
+    "rejected_candidates": 177,
     "candidate_urls": 182,
     "rejected_reasons": {
-      "fetch_error": 83,
-      "segment_failed": 41,
-      "slow": 39,
-      "timeout": 6,
-      "high_latency": 2,
+      "fetch_error": 91,
+      "slow": 50,
+      "segment_failed": 27,
       "http_404": 2,
       "not_live": 2,
       "http_502": 1,
       "http_500": 1,
       "http_403": 1,
+      "high_latency": 1,
       "short_sample": 1
     },
     "min_speed_kib_s": 280,
@@ -157,12 +156,12 @@
   "sources": [
     {
       "source": "OrangeWay520",
-      "downloaded": 408,
+      "downloaded": 402,
       "status": "ok"
     },
     {
       "source": "Lightconer",
-      "downloaded": 471,
+      "downloaded": 431,
       "status": "ok"
     },
     {
