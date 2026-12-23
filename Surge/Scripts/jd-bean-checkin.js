@@ -178,10 +178,10 @@
 
       log("do " + t.assignmentName + " itemId=" + itemId);
       inter(t.encryptAssignmentId, "1", itemId, jump, function () {
-        setTimeot(function () {
+        setTimeout(function () {
           inter(t.encryptAssignmentId, "0", itemId, "", function (code) {
             if (code === "1711000" || code === "1") ok++;
-            setTimeot(step, 20000);  // 慢速：每步 20s，避节流
+            setTimeout(step, 20000);  // 慢速：每步 20s，避节流
           });
         }, (waitS + 2) * 1000);
       });
