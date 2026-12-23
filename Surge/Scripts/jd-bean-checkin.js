@@ -64,7 +64,7 @@
   var ageS = (Date.now() - (tpl.t || 0)) / 1000;
   if (!dry && ageS > 43200) { console.log("[JDBEAN] skip: h5st age " + Math.round(ageS) + "s"); $done({ skip: "stale" }); return; }
   var lastTs = Number(store.read("jd_bean_last_ts") || 0) || 0;
-  if (!dry && Date.now() - lastTs < 4 * 60000) { console.log("[JDBEAN] skip: ran recently"); $done({ skip: "recent" }); return; }
+  if (!dry && Date.now() - lastTs < 8 * 60000) { console.log("[JDBEAN] skip: ran recently"); $done({ skip: "recent" }); return; }
   var h5st = pget(tpl.body, "h5st");
   var eid = pget(tpl.body, "x-api-eid-token");
   var headers = {
@@ -143,7 +143,7 @@
   listTasks(function (list, errMsg) {
     if (!list || list.length === 0) {
       log("list empty: " + errMsg);
-      noti("任务列表取不到", "err=" + errMsg + "（h5st 过期或节流，打开京东 App 一次即可刷新）");
+      store.write(String(Date.now()), "jd_bean_last_ts");
       $done({ fail: "list" });
       return;
     }
