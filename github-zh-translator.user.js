@@ -2,8 +2,8 @@
 // @name         GitHub 中文化增强版
 // @name:en      GitHub Chinese Translator Pro
 // @namespace    https://github.com/hahapkpk/tools
-// @version      1.5.0
-// @description  将 GitHub 界面（导航、下拉菜单、弹窗、工具提示、Shadow DOM 时间、关于简介、README、Issue/PR 等）自动译为简体中文。默认开启界面、仓库「关于」简介与 README 自动翻译，支持页内按钮无刷新还原/切换；内置多源在线翻译与快切熔断机制，支持配置 AI（本机 Magpie 模型可选取 / DeepSeek / 硅基流动 / 智谱 GLM / OpenAI 兼容）、百度及腾讯云翻译源；1.2.0 起 ⑥ 菜单直接拉取 Magpie /models 列表选模型；1.3.0 起失败不判死：源熔断只冷却 15s 并半开恢复，批次失败按 0.6s 起指数退避重试（最多 8 次），AI 输出条数对不齐时自动二分拆批、同批重复文案去重；1.4.0 取沉浸式「增强模式」：每批 8 条（按平均长度动态 3–8）、thinking disabled 提速、AI 返回缺口只补发缺的条目；1.5.0 按网关实测（p90 约 22s、16% 429）：429 只冷却 4s 并放慢请求节奏、aiTimeout 45s、收到 429 时不再当成硬故障。
+// @version      1.6.0
+// @description  将 GitHub 界面（导航、下拉菜单、弹窗、工具提示、Shadow DOM 时间、关于简介、README、Issue/PR 等）自动译为简体中文。默认开启界面、仓库「关于」简介与 README 自动翻译，支持页内按钮无刷新还原/切换；内置多源在线翻译与快切熔断机制，支持配置 AI（本机 Magpie 模型可选取 / DeepSeek / 硅基流动 / 智谱 GLM / OpenAI 兼容）、百度及腾讯云翻译源；1.2.0 起 ⑥ 菜单直接拉取 Magpie /models 列表选模型；1.3.0 起失败不判死：源熔断只冷却 15s 并半开恢复，批次失败按 0.6s 起指数退避重试（最多 8 次），AI 输出条数对不齐时自动二分拆批、同批重复文案去重；1.4.0 取沉浸式「增强模式」：每批 8 条（按平均长度动态 3–8）、thinking disabled 提速、AI 返回缺口只补发缺的条目；1.5.0 按网关实测（p90 约 22s、16% 429）：429 只冷却 4s 并放慢请求节奏、aiTimeout 45s、收到 429 时不再当成硬故障；1.6.0 新增官方 DeepSeek 备用源（⑥ᵇ 配置，默认 https://api.deepseek.com / deepseek-chat），本机 Magpie 不可达时自动落到官方，⑫ 可切「本机优先 / 官方优先」。
 // @description:en  Translate GitHub UI, About descriptions, and READMEs into Simplified Chinese automatically by default, with in-place toggle/restore buttons, 2026 React/Primer selectors, and resilient online translation providers.
 // @author       hahapkpk
 // @match        https://github.com/*
@@ -78,7 +78,7 @@
   const CFG = {
     online: true,
     translateAttributes: true,
-    providers: ['ai', 'googleClient', 'google', 'bingWeb', 'youdaoMobile', 'mymemory', 'baidu', 'tencentcloud'],
+    providers: ['ai', 'deepseek', 'googleClient', 'google', 'bingWeb', 'youdaoMobile', 'mymemory', 'baidu', 'tencentcloud'],
     batchItems: 8,
     batchChars: 1100,
     apiDelay: 0,
@@ -1961,6 +1961,7 @@
     if (name === 'baidu') return !!(creds.baidu && creds.baidu.appid && creds.baidu.key);
     if (name === 'tencentcloud') return !!(creds.tencentcloud && creds.tencentcloud.secretId && creds.tencentcloud.secretKey);
     if (name === 'ai') return !!(creds.ai && creds.ai.apiKey && creds.ai.model && creds.ai.baseUrl);
+    if (name === 'deepseek') return !!(creds.deepseek && creds.deepseek.apiKey && creds.deepseek.model && creds.deepseek.baseUrl);
     return true;
   }
 
@@ -2195,20 +2196,18 @@
     return null;
   }
 
-  async function aiBatch(texts) {
-    if (!isConfigured('ai')) throw new Error('ai unconfigured');
+  async function aiTranslateWith(cfg, texts) {
     if (!texts || !texts.length) return [];
-    const a = creds.ai;
 
-    let content = await aiAsk(a, texts);
+    let content = await aiAsk(cfg, texts);
     let arr = parseAiArr(content, texts.length);
 
     if (!arr) {
       // 解析不出数组：二分拆批重发（1.3.0 的路子），不整批报废掉到兜底源
       if (texts.length > 1) {
         const mid = Math.ceil(texts.length / 2);
-        const left = await aiBatch(texts.slice(0, mid));
-        const right = await aiBatch(texts.slice(mid));
+        const left = await aiTranslateWith(cfg, texts.slice(0, mid));
+        const right = await aiTranslateWith(cfg, texts.slice(mid));
         return left.concat(right);
       }
       throw new Error('ai align');
@@ -2220,7 +2219,7 @@
     if (holes.length) {
       try {
         const sub = holes.map((i) => texts[i]);
-        const c2 = await aiAsk(a, sub);
+        const c2 = await aiAsk(cfg, sub);
         const arr2 = parseAiArr(c2, sub.length);
         if (arr2) {
           for (let k = 0; k < holes.length; k++) if (arr2[k] != null) arr[holes[k]] = arr2[k];
@@ -2239,8 +2238,20 @@
     return out;
   }
 
+  async function aiBatch(texts) {
+    if (!isConfigured('ai')) throw new Error('ai unconfigured');
+    return aiTranslateWith(creds.ai, texts);
+  }
+
+  // 官方 DeepSeek（异地 / 本机 Magpie 不可达时的备用 AI 源）
+  async function deepseekBatch(texts) {
+    if (!isConfigured('deepseek')) throw new Error('deepseek unconfigured');
+    return aiTranslateWith(creds.deepseek, texts);
+  }
+
   const PROVIDERS = {
     ai: aiBatch,
+    deepseek: deepseekBatch,
     baidu: baiduBatch,
     tencentcloud: tencentCloudBatch,
     googleClient: googleClientBatch,
@@ -2286,7 +2297,10 @@
 
   async function translateTexts(texts) {
     let attempted = false;
-    for (const name of CFG.providers) {
+    // 优先源：creds.pref === 'deepseek' 时官方 DeepSeek 先，否则本机 Magpie 先；另一个自动兜底
+    const head = creds.pref === 'deepseek' ? ['deepseek', 'ai'] : ['ai', 'deepseek'];
+    const order = head.concat(CFG.providers.filter((p) => p !== 'ai' && p !== 'deepseek'));
+    for (const name of order) {
       const fn = PROVIDERS[name];
       if (!fn || !providerAvailable(name)) continue;
       attempted = true;
@@ -3129,10 +3143,50 @@
       saveCreds();
       showToast('已保存 AI 翻译：' + model);
     });
+    GM_registerMenuCommand('⑥ᵇ 设置官方 DeepSeek（异地 / Magpie 不可达时自动用）', async () => {
+      const DS = 'https://api.deepseek.com';
+      const base = window.prompt('官方 DeepSeek Base URL（默认 https://api.deepseek.com）', (creds.deepseek && creds.deepseek.baseUrl) || DS);
+      if (base === null) return;
+      const b = base.trim().replace(/\/+$/, '');
+      const key = window.prompt('DeepSeek API Key（sk-...；留空 = 清除官方 DeepSeek）', (creds.deepseek && creds.deepseek.apiKey) || '');
+      if (key === null) return;
+      if (!key.trim()) { creds.deepseek = null; saveCreds(); showToast('已清除官方 DeepSeek 配置'); return; }
+      let model = (creds.deepseek && creds.deepseek.model) || 'deepseek-chat';
+      try {
+        const list = await fetchAiModelList(b, key.trim());
+        if (list.length) {
+          const lines = list.map((id, i) => (i + 1) + '. ' + id).join('\n');
+          const pick = window.prompt('选官方 DeepSeek 模型（序号或模型 ID；常用 deepseek-chat / deepseek-reasoner）：\n' + lines, model);
+          if (pick === null) return;
+          const t = String(pick).trim();
+          const idx = /^\d+$/.test(t) ? Number(t) : 0;
+          model = (idx >= 1 && idx <= list.length) ? list[idx - 1] : t;
+        } else {
+          const pick = window.prompt('模型 ID：', model);
+          if (pick === null) return;
+          model = String(pick).trim();
+        }
+      } catch (e) {
+        const pick = window.prompt('模型列表拉取失败，手填模型 ID：', model);
+        if (pick === null) return;
+        model = String(pick).trim();
+      }
+      if (!model) { showToast('模型 ID 不能为空'); return; }
+      creds.deepseek = { baseUrl: b, apiKey: key.trim(), model: model };
+      saveCreds();
+      showToast('已保存官方 DeepSeek：' + model);
+    });
+    GM_registerMenuCommand('⑫ 切换 AI 优先源：本机 Magpie ⇄ 官方 DeepSeek', () => {
+      creds.pref = creds.pref === 'deepseek' ? 'ai' : 'deepseek';
+      saveCreds();
+      showToast('AI 优先源：' + (creds.pref === 'deepseek' ? '官方 DeepSeek' : '本机 Magpie') +
+        '（Magpie' + (isConfigured('ai') ? '已配' : '未配') + ' / DeepSeek' + (isConfigured('deepseek') ? '已配' : '未配') + '，另一个自动兜底）');
+    });
     GM_registerMenuCommand('⑦ 清空所有自定义翻译密钥', () => {
       creds.baidu = null;
       creds.tencentcloud = null;
       creds.ai = null;
+      creds.deepseek = null;
       saveCreds();
       showToast('已清空所有自定义翻译密钥');
     });
