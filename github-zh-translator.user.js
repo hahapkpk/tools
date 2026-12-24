@@ -2,8 +2,8 @@
 // @name         GitHub 中文化增强版
 // @name:en      GitHub Chinese Translator Pro
 // @namespace    https://github.com/hahapkpk/tools
-// @version      1.4.0
-// @description  将 GitHub 界面（导航、下拉菜单、弹窗、工具提示、Shadow DOM 时间、关于简介、README、Issue/PR 等）自动译为简体中文。默认开启界面、仓库「关于」简介与 README 自动翻译，支持页内按钮无刷新还原/切换；内置多源在线翻译与快切熔断机制，支持配置 AI（本机 Magpie 模型可选取 / DeepSeek / 硅基流动 / 智谱 GLM / OpenAI 兼容）、百度及腾讯云翻译源；1.2.0 起 ⑥ 菜单直接拉取 Magpie /models 列表选模型；1.3.0 起失败不判死：源熔断只冷却 15s 并半开恢复，批次失败按 0.6s 起指数退避重试（最多 8 次），AI 输出条数对不齐时自动二分拆批、同批重复文案去重；1.4.0 取沉浸式「增强模式」：每批 8 条（按平均长度动态 3–8）、thinking disabled 提速、AI 返回缺口只补发缺的条目。
+// @version      1.5.0
+// @description  将 GitHub 界面（导航、下拉菜单、弹窗、工具提示、Shadow DOM 时间、关于简介、README、Issue/PR 等）自动译为简体中文。默认开启界面、仓库「关于」简介与 README 自动翻译，支持页内按钮无刷新还原/切换；内置多源在线翻译与快切熔断机制，支持配置 AI（本机 Magpie 模型可选取 / DeepSeek / 硅基流动 / 智谱 GLM / OpenAI 兼容）、百度及腾讯云翻译源；1.2.0 起 ⑥ 菜单直接拉取 Magpie /models 列表选模型；1.3.0 起失败不判死：源熔断只冷却 15s 并半开恢复，批次失败按 0.6s 起指数退避重试（最多 8 次），AI 输出条数对不齐时自动二分拆批、同批重复文案去重；1.4.0 取沉浸式「增强模式」：每批 8 条（按平均长度动态 3–8）、thinking disabled 提速、AI 返回缺口只补发缺的条目；1.5.0 按网关实测（p90 约 22s、16% 429）：429 只冷却 4s 并放慢请求节奏、aiTimeout 45s、收到 429 时不再当成硬故障。
 // @description:en  Translate GitHub UI, About descriptions, and READMEs into Simplified Chinese automatically by default, with in-place toggle/restore buttons, 2026 React/Primer selectors, and resilient online translation providers.
 // @author       hahapkpk
 // @match        https://github.com/*
@@ -84,7 +84,8 @@
     apiDelay: 0,
     concurrency: 3,
     requestTimeout: 4500,
-    aiTimeout: 60000,
+    aiTimeout: 45000,
+    provider429CoolMs: 4000,
     maxRetry: 8,
     retryBaseMs: 600,
     retryMaxMs: 30000,
@@ -2154,6 +2155,7 @@
   }
 
   async function aiAsk(a, texts) {
+    if (aiPaceUntil && Date.now() < aiPaceUntil) await sleep(aiPaceUntil - Date.now());
     const { base, payload } = aiPayloadBase(a, texts);
     const url = /\/chat\/completions$/.test(base) ? base : base + '/chat/completions';
     const res = await gmPostText(url, JSON.stringify(payload), {
@@ -2256,10 +2258,18 @@
     return !st || !st.until || Date.now() > st.until;
   }
 
+  let aiPaceUntil = 0; // 429 节奏闸：收到 429 后短暂放慢请求节奏，别继续猛打
+
   function providerFail(name, err) {
     const st = providerState[name] || (providerState[name] = { fails: 0, until: 0 });
     const msg = err && err.message ? err.message : '';
     if (msg === 'ai align') return; // 输出格式没对齐 ≠ 服务故障，交给 aiBatch 拆批重试
+    if (/429/.test(msg)) { // 限流：只冷 4s，且不当作硬故障累计熔断
+      st.until = Date.now() + (CFG.provider429CoolMs || 4000);
+      st.fails = 0;
+      aiPaceUntil = Date.now() + 1200;
+      return;
+    }
     st.fails += 1;
     if (st.fails >= 2) {
       st.until = Date.now() + (CFG.providerCooldownMs || 15000);
