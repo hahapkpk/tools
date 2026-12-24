@@ -2,8 +2,8 @@
 // @name         GitHub 中文化增强版
 // @name:en      GitHub Chinese Translator Pro
 // @namespace    https://github.com/hahapkpk/tools
-// @version      1.3.0
-// @description  将 GitHub 界面（导航、下拉菜单、弹窗、工具提示、Shadow DOM 时间、关于简介、README、Issue/PR 等）自动译为简体中文。默认开启界面、仓库「关于」简介与 README 自动翻译，支持页内按钮无刷新还原/切换；内置多源在线翻译与快切熔断机制，支持配置 AI（本机 Magpie 模型可选取 / DeepSeek / 硅基流动 / 智谱 GLM / OpenAI 兼容）、百度及腾讯云翻译源；1.2.0 起 ⑥ 菜单直接拉取 Magpie /models 列表选模型；1.3.0 起失败不判死：源熔断只冷却 15s 并半开恢复，批次失败按 0.6s 起指数退避重试（最多 8 次），AI 输出条数对不齐时自动二分拆批、同批重复文案去重。
+// @version      1.4.0
+// @description  将 GitHub 界面（导航、下拉菜单、弹窗、工具提示、Shadow DOM 时间、关于简介、README、Issue/PR 等）自动译为简体中文。默认开启界面、仓库「关于」简介与 README 自动翻译，支持页内按钮无刷新还原/切换；内置多源在线翻译与快切熔断机制，支持配置 AI（本机 Magpie 模型可选取 / DeepSeek / 硅基流动 / 智谱 GLM / OpenAI 兼容）、百度及腾讯云翻译源；1.2.0 起 ⑥ 菜单直接拉取 Magpie /models 列表选模型；1.3.0 起失败不判死：源熔断只冷却 15s 并半开恢复，批次失败按 0.6s 起指数退避重试（最多 8 次），AI 输出条数对不齐时自动二分拆批、同批重复文案去重；1.4.0 取沉浸式「增强模式」：每批 8 条（按平均长度动态 3–8）、thinking disabled 提速、AI 返回缺口只补发缺的条目。
 // @description:en  Translate GitHub UI, About descriptions, and READMEs into Simplified Chinese automatically by default, with in-place toggle/restore buttons, 2026 React/Primer selectors, and resilient online translation providers.
 // @author       hahapkpk
 // @match        https://github.com/*
@@ -79,8 +79,8 @@
     online: true,
     translateAttributes: true,
     providers: ['ai', 'googleClient', 'google', 'bingWeb', 'youdaoMobile', 'mymemory', 'baidu', 'tencentcloud'],
-    batchItems: 24,
-    batchChars: 2600,
+    batchItems: 8,
+    batchChars: 1100,
     apiDelay: 0,
     concurrency: 3,
     requestTimeout: 4500,
@@ -2101,6 +2101,7 @@
     '术语统一用 GitHub 官方简体中文：Issues→议题、Pull requests→拉取请求、Discussions→讨论、Actions→操作、Projects→项目、Wiki→维基、Security→安全、Insights→洞察、Pulse→动态、Releases→发行版、Packages→软件包、Environments→环境、Deployments→部署、Codespaces→代码空间、Fork→复刻、Star→星标、Watch→关注、Branches→分支、Tags→标签、Milestone→里程碑、Comit→提交、Blame→追溯、Sponsors→赞助者。',
     '以下部分原样保留：代码标识、文件名、路径、分支名、标签名、URL、版本号、@用户名、{{占位}}、Markdown 语法、emoji。',
     '已是中文或全是符号/数字的项原样返回；一句只换语言，不增删信息：不要润色改写。',
+    '每个条目都是独立的完整翻译单元（一个词、短语、标题、标签或站名都算），不要因为短就省略，也不要请求上下文。',
   ].join('\n');
 
   function alignAiResult(content, n) {
@@ -2134,38 +2135,106 @@
     return ids;
   }
 
-  async function aiBatch(texts) {
-    if (!isConfigured('ai')) throw new Error('ai unconfigured');
-    const a = creds.ai;
+  // 单次 AI 请求：本机 Magpie 带 thinking disabled / reasoning low，省推理 token、快不少
+  function aiPayloadBase(a, texts) {
     const base = String(a.baseUrl).replace(/\/+$/, '');
-    const url = /\/chat\/completions$/.test(base) ? base : base + '/chat/completions';
-    const body = JSON.stringify({
+    const payload = {
       model: a.model,
       temperature: 0,
       messages: [
         { role: 'system', content: AI_SYSTEM_PROMPT },
         { role: 'user', content: JSON.stringify(texts) },
       ],
-    });
-    const res = await gmPostText(url, body, {
+    };
+    if (/^(https?:\/\/)?(127\.0\.0\.1|localhost|\[::1\])/i.test(base)) {
+      payload.thinking = { type: 'disabled' };
+      payload.reasoning = { effort: 'low' };
+    }
+    return { base, payload };
+  }
+
+  async function aiAsk(a, texts) {
+    const { base, payload } = aiPayloadBase(a, texts);
+    const url = /\/chat\/completions$/.test(base) ? base : base + '/chat/completions';
+    const res = await gmPostText(url, JSON.stringify(payload), {
       'Content-Type': 'application/json',
       'Authorization': 'Bearer ' + a.apiKey,
     }, CFG.aiTimeout);
     const data = JSON.parse(res);
     const msg = (data.choices && data.choices[0] && data.choices[0].message) || {};
-    const content = msg.content || msg.reasoning_content || '';
-    try {
-      return alignAiResult(content, texts.length);
-    } catch (e) {
-      // 模型偶尔合并/漏译几条：二分拆批重发，而不是整批报废掉到兜底源
+    return msg.content || msg.reasoning_content || '';
+  }
+
+  // 容错解析：数组等长直接收；少几条补 null；数字键对象也收。解不出才返回 null
+  function parseAiArr(content, n) {
+    const cleaned = String(content || '').trim()
+      .replace(/^```json/i, '').replace(/^```/, '').replace(/```$/, '').trim();
+    const jsonMatch = /\[[\s\S]*\]/.exec(cleaned);
+    let arr = null;
+    try { arr = JSON.parse(jsonMatch ? jsonMatch[0] : cleaned); } catch (e) {}
+    if (Array.isArray(arr)) {
+      if (arr.length === n) return arr.map((x) => String(x));
+      if (arr.length < n) {
+        const out = [];
+        for (let i = 0; i < n; i++) out.push(i < arr.length ? String(arr[i]) : null);
+        return out;
+      }
+    }
+    if (arr && typeof arr === 'object' && !Array.isArray(arr)) {
+      const out = [];
+      let ok = 0;
+      for (let i = 0; i < n; i++) {
+        const v = arr[i] != null ? arr[i] : arr[String(i)];
+        if (v != null) ok++;
+        out.push(v != null ? String(v) : null);
+      }
+      if (ok) return out;
+    }
+    return null;
+  }
+
+  async function aiBatch(texts) {
+    if (!isConfigured('ai')) throw new Error('ai unconfigured');
+    if (!texts || !texts.length) return [];
+    const a = creds.ai;
+
+    let content = await aiAsk(a, texts);
+    let arr = parseAiArr(content, texts.length);
+
+    if (!arr) {
+      // 解析不出数组：二分拆批重发（1.3.0 的路子），不整批报废掉到兜底源
       if (texts.length > 1) {
         const mid = Math.ceil(texts.length / 2);
         const left = await aiBatch(texts.slice(0, mid));
         const right = await aiBatch(texts.slice(mid));
         return left.concat(right);
       }
-      throw e;
+      throw new Error('ai align');
     }
+
+    // 缺口补发：只把空位那几条再发一次（局部重试缺失内容）
+    const holes = [];
+    for (let i = 0; i < arr.length; i++) if (arr[i] == null || arr[i] === '') holes.push(i);
+    if (holes.length) {
+      try {
+        const sub = holes.map((i) => texts[i]);
+        const c2 = await aiAsk(a, sub);
+        const arr2 = parseAiArr(c2, sub.length);
+        if (arr2) {
+          for (let k = 0; k < holes.length; k++) if (arr2[k] != null) arr[holes[k]] = arr2[k];
+        }
+      } catch (e) {}
+    }
+
+    const out = [];
+    let missing = 0;
+    for (let i = 0; i < texts.length; i++) {
+      const v = arr[i] != null ? String(arr[i]) : '';
+      if (!v.trim()) missing++;
+      out.push(v);
+    }
+    if (missing === texts.length) throw new Error('ai align');
+    return out;
   }
 
   const PROVIDERS = {
@@ -2262,11 +2331,16 @@
   }
 
   function chunkUnits(units) {
+    // 动态批量：按平均长度决定每批条数（3-8），长段落少塞、短标签多塞
+    let tot = 0;
+    for (const u of units) tot += (unitText(u) || '').trim().length;
+    const avg = tot / Math.max(1, units.length);
+    const itemsCap = Math.max(3, Math.min(CFG.batchItems || 8, Math.ceil((CFG.batchChars || 1100) / Math.max(80, avg))));
     const groups = [];
     let cur = [], chars = 0;
     for (const u of units) {
       const len = (unitText(u) || '').trim().length;
-      if (cur.length >= CFG.batchItems || (chars + len > CFG.batchChars && cur.length)) {
+      if (cur.length >= itemsCap || (chars + len > CFG.batchChars && cur.length)) {
         groups.push(cur);
         cur = [];
         chars = 0;
