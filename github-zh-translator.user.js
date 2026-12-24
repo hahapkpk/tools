@@ -2,8 +2,8 @@
 // @name         GitHub 中文化增强版
 // @name:en      GitHub Chinese Translator Pro
 // @namespace    https://github.com/hahapkpk/tools
-// @version      1.1.0
-// @description  将 GitHub 界面（导航、下拉菜单、弹窗、工具提示、Shadow DOM 时间、关于简介、README、Issue/PR 等）自动译为简体中文。默认开启界面、仓库「关于」简介与 README 自动翻译，支持页内按钮无刷新还原/切换；内置多源在线翻译与快切熔断机制，支持配置 AI（DeepSeek / 硅基流动 / 智谱 GLM / OpenAI 兼容）、百度及腾讯云翻译源。
+// @version      1.2.0
+// @description  将 GitHub 界面（导航、下拉菜单、弹窗、工具提示、Shadow DOM 时间、关于简介、README、Issue/PR 等）自动译为简体中文。默认开启界面、仓库「关于」简介与 README 自动翻译，支持页内按钮无刷新还原/切换；内置多源在线翻译与快切熔断机制，支持配置 AI（本机 Magpie 模型可选取 / DeepSeek / 硅基流动 / 智谱 GLM / OpenAI 兼容）、百度及腾讯云翻译源；1.2.0 起 ⑥ 菜单直接拉取 Magpie /models 列表选模型，AI 源固定 GitHub 官方术语表、批量 24 条 × 3 并发。
 // @description:en  Translate GitHub UI, About descriptions, and READMEs into Simplified Chinese automatically by default, with in-place toggle/restore buttons, 2026 React/Primer selectors, and resilient online translation providers.
 // @author       hahapkpk
 // @match        https://github.com/*
@@ -78,13 +78,15 @@
   const CFG = {
     online: true,
     translateAttributes: true,
-    providers: ['ai', 'baidu', 'tencentcloud', 'googleClient', 'google', 'bingWeb', 'youdaoMobile', 'mymemory'],
-    batchItems: 16,
-    batchChars: 1800,
-    apiDelay: 60,
+    providers: ['ai', 'googleClient', 'google', 'bingWeb', 'youdaoMobile', 'mymemory', 'baidu', 'tencentcloud'],
+    batchItems: 24,
+    batchChars: 2600,
+    apiDelay: 0,
+    concurrency: 3,
     requestTimeout: 4500,
+    aiTimeout: 90000,
     maxRetry: 2,
-    fullRescanMs: 8000,
+    fullRescanMs: 4000,
     skipSelectors: [
       'pre', 'code', 'kbd', 'samp', 'var',
       'script', 'style', 'noscript', 'textarea', 'select',
@@ -1755,8 +1757,8 @@
     });
   }
 
-  const gmGetText = async (url, headers) => (await gmRequest({ method: 'GET', url, headers: headers || {} })).responseText;
-  const gmPostText = async (url, body, headers) => (await gmRequest({ method: 'POST', url, data: body, headers: headers || {} })).responseText;
+  const gmGetText = async (url, headers, timeout) => (await gmRequest({ method: 'GET', url, headers: headers || {}, timeout: timeout || CFG.requestTimeout })).responseText;
+  const gmPostText = async (url, body, headers, timeout) => (await gmRequest({ method: 'POST', url, data: body, headers: headers || {}, timeout: timeout || CFG.requestTimeout })).responseText;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   function decodeHtmlEntities(str) {
@@ -1942,6 +1944,15 @@
     writeStore(CREDS_KEY, JSON.stringify(creds));
   }
 
+  (function migeateAIBaseUrl() {
+    try {
+      if (creds.ai && creds.ai.baseUrl && /\.ts\.net(:\d+)?\/v1$/.test(String(creds.ai.baseUrl))) {
+        creds.ai = { baseUrl: 'http://127.0.0.1:3425/v1', apiKey: creds.ai.apiKey || 'magpie', model: creds.ai.model || '' };
+        saveCreds();
+      }
+    } catch (e) {}
+  })();
+
   function isConfigured(name) {
     if (name === 'baidu') return !!(creds.baidu && creds.baidu.appid && creds.baidu.key);
     if (name === 'tencentcloud') return !!(creds.tencentcloud && creds.tencentcloud.secretId && creds.tencentcloud.secretKey);
@@ -2081,6 +2092,45 @@
     return out;
   }
 
+  const AI_SYSTEM_PROMPT = [
+    '你是 GitHub 简体中文本地化专家。输入是一个 JSON 字符串数组，每项都是 GitHub 页面上的一段文案：界面标签、仓库「关于」简介、README / Issue / PR 正文。',
+    '逐项译为自然、地道的简体中文，输出同长度、同顺序的 JSON 字符串数组，不要解释、不要代码围栏。',
+    '术语统一用 GitHub 官方简体中文：Issues→议题、Pull requests→拉取请求、Discussions→讨论、Actions→操作、Projects→项目、Wiki→维基、Security→安全、Insights→洞察、Pulse→动态、Releases→发行版、Packages→软件包、Environments→环境、Deployments→部署、Codespaces→代码空间、Fork→复刻、Star→星标、Watch→关注、Branches→分支、Tags→标签、Milestone→里程碑、Comit→提交、Blame→追溯、Sponsors→赞助者。',
+    '以下部分原样保留：代码标识、文件名、路径、分支名、标签名、URL、版本号、@用户名、{{占位}}、Markdown 语法、emoji。',
+    '已是中文或全是符号/数字的项原样返回；一句只换语言，不增删信息：不要润色改写。',
+  ].join('\n');
+
+  function alignAiResult(content, n) {
+    const cleaned = String(content || '').trim()
+      .replace(/^```json/i, '').replace(/^```/, '').replace(/```$/, '').trim();
+    const jsonMatch = /\[[\s\S]*\]/.exec(cleaned);
+    let arr = null;
+    try { arr = JSON.parse(jsonMatch ? jsonMatch[0] : cleaned); } catch (e) {}
+    if ((!Array.isArray(arr) || arr.length !== n) && arr && typeof arr === 'object' && !Array.isArray(arr)) {
+      const nums = Object.keys(arr).filter((k) => /^\d+$/.test(k)).sort((a, b) => Number(a) - Number(b));
+      if (nums.length === n) arr = nums.map((k) => String(arr[k]));
+    }
+    if (!Array.isArray(arr) || arr.length !== n) throw new Error('ai align');
+    return arr.map((x) => String(x));
+  }
+
+  function aiModelsUrl(baseUrl) {
+    const b = String(baseUrl || '').replace(/\/+$/, '');
+    return /\/chat\/completions$/.test(b) ? b.replace(/\/chat\/completions$/, '/models') : b + '/models';
+  }
+
+  async function fetchAiModelList(baseUrl, apiKey) {
+    const res = await gmGetText(aiModelsUrl(baseUrl), { 'Authorization': 'Bearer ' + (apiKey || '') }, 8000);
+    const data = JSON.parse(res);
+    const rows = (data && (data.data || data.models)) || [];
+    const ids = [];
+    for (const m of rows) {
+      const id = typeof m === 'string' ? m : (m && (m.id || m.name));
+      if (id) ids.push(String(id));
+    }
+    return ids;
+  }
+
   async function aiBatch(texts) {
     if (!isConfigured('ai')) throw new Error('ai unconfigured');
     const a = creds.ai;
@@ -2090,21 +2140,18 @@
       model: a.model,
       temperature: 0,
       messages: [
-        { role: 'system', content: 'You are a translation engine. Translate each input string into Simplified Chinese. Return ONLY a JSON array of translated strings, same length and order, no explanations.' },
+        { role: 'system', content: AI_SYSTEM_PROMPT },
         { role: 'user', content: JSON.stringify(texts) },
       ],
     });
     const res = await gmPostText(url, body, {
       'Content-Type': 'application/json',
       'Authorization': 'Bearer ' + a.apiKey,
-    });
+    }, CFG.aiTimeout);
     const data = JSON.parse(res);
-    const content = (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '';
-    const cleaned = content.trim().replace(/^```json/i, '').replace(/^```/, '').replace(/```$/, '').trim();
-    const jsonMatch = /\[[\s\S]*\]/.exec(cleaned);
-    const arr = JSON.parse(jsonMatch ? jsonMatch[0] : cleaned);
-    if (!Array.isArray(arr) || arr.length !== texts.length) throw new Error('ai align');
-    return arr.map((x) => String(x));
+    const msg = (data.choices && data.choices[0] && data.choices[0].message) || {};
+    const content = msg.content || msg.reasoning_content || '';
+    return alignAiResult(content, texts.length);
   }
 
   const PROVIDERS = {
@@ -2129,10 +2176,9 @@
   function providerFail(name, err) {
     const st = providerState[name] || (providerState[name] = { fails: 0, until: 0 });
     const msg = err && err.message ? err.message : '';
-    const fastTrip = msg === 'timeout' || msg === 'network';
-    st.fails += fastTrip ? 2 : 1;
+    st.fails += 1;
     if (st.fails >= 2) {
-      st.until = Date.now() + 5 * 60 * 1000;
+      st.until = Date.now() + (msg === 'timeout' ? 30 : 60) * 1000;
       st.fails = 0;
     }
   }
@@ -2183,7 +2229,10 @@
     apiRunning = true;
     try {
       while (apiQueue.length) {
-        await processGroup(apiQueue.shift());
+        const batch = apiQueue.splice(0, CFG.concurrency || 1);
+        const running = [];
+        for (const units of batch) running.push(processGroup(units));
+        for (const p of running) await p;
         if (CFG.apiDelay) await sleep(CFG.apiDelay);
       }
     } finally {
@@ -2909,19 +2958,42 @@
       saveCreds();
       showToast('已保存腾讯云翻译配置');
     });
-    GM_registerMenuCommand('⑥ 设置 AI 翻译（DeepSeek / 硅基流动 / 智谱 GLM）', () => {
+    GM_registerMenuCommand('⑥ 设置 AI 翻译（本机 Magpie 模型可选取）', async () => {
+      const MAGPIE = 'http://127.0.0.1:3425/v1';
       const base = window.prompt(
-        '接口地址 Base URL（DeepSeek：https://api.deepseek.com ；硅基流动：https://api.siliconflow.cn/v1 ；智谱：https://open.bigmodel.cn/api/paas/v4）',
-        (creds.ai && creds.ai.baseUrl) || 'https://api.deepseek.com'
+        '接口地址 Base URL（本机 Magpie：' + MAGPIE + '）',
+        (creds.ai && creds.ai.baseUrl) || MAGPIE
       );
       if (base === null) return;
-      const key = window.prompt('API Key：', (creds.ai && creds.ai.apiKey) || '');
+      const b = base.trim().replace(/\/+$/, '');
+      const isLocal = /^(https?:\/\/)?(127\.0\.0\.1|localhost|\[::1\])(:3425)?/i.test(b);
+      const key = window.prompt('API Key（本机 Magpie 填 magpie）：', (creds.ai && creds.ai.apiKey) || (isLocal ? 'magpie' : ''));
       if (key === null) return;
-      const model = window.prompt('模型名（如 deepseek-chat、Qwen/Qwen2.5-7B-Instruct 或 glm-4-flash）：', (creds.ai && creds.ai.model) || 'deepseek-chat');
-      if (model === null) return;
-      creds.ai = { baseUrl: base.trim(), apiKey: key.trim(), model: model.trim() };
+      let model = (creds.ai && creds.ai.model) || '';
+      try {
+        const list = await fetchAiModelList(b, key.trim());
+        if (list.length) {
+          const lines = list.map((id, i) => (i + 1) + '. ' + id).join('\n');
+          const pick = window.prompt('选本机 Magpie 模型（填序号，或直接填模型 ID）：\n' + lines, model);
+          if (pick === null) return;
+          const t = String(pick).trim();
+          const idx = /^\d+$/.test(t) ? Number(t) : 0;
+          model = (idx >= 1 && idx <= list.length) ? list[idx - 1] : t;
+        } else {
+          const pick = window.prompt('没拉到模型列表。模型 ID：', model);
+          if (pick === null) return;
+          model = String(pick).trim();
+        }
+      } catch (e) {
+        showToast('模型列表拉取失败：' + (e && e.message || e));
+        const pick = window.prompt('手填模型 ID：', model);
+        if (pick === null) return;
+        model = String(pick).trim();
+      }
+      if (!model) { showToast('模型 ID 不能为空'); return; }
+      creds.ai = { baseUrl: b, apiKey: key.trim(), model: model };
       saveCreds();
-      showToast('已保存 AI 翻译配置');
+      showToast('已保存 AI 翻译：' + model);
     });
     GM_registerMenuCommand('⑦ 清空所有自定义翻译密钥', () => {
       creds.baidu = null;
