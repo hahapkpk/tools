@@ -2,8 +2,8 @@
 // @name         GitHub 中文化增强版
 // @name:en      GitHub Chinese Translator Pro
 // @namespace    https://github.com/hahapkpk/tools
-// @version      1.6.0
-// @description  将 GitHub 界面（导航、下拉菜单、弹窗、工具提示、Shadow DOM 时间、关于简介、README、Issue/PR 等）自动译为简体中文。默认开启界面、仓库「关于」简介与 README 自动翻译，支持页内按钮无刷新还原/切换；内置多源在线翻译与快切熔断机制，支持配置 AI（本机 Magpie 模型可选取 / DeepSeek / 硅基流动 / 智谱 GLM / OpenAI 兼容）、百度及腾讯云翻译源；1.2.0 起 ⑥ 菜单直接拉取 Magpie /models 列表选模型；1.3.0 起失败不判死：源熔断只冷却 15s 并半开恢复，批次失败按 0.6s 起指数退避重试（最多 8 次），AI 输出条数对不齐时自动二分拆批、同批重复文案去重；1.4.0 取沉浸式「增强模式」：每批 8 条（按平均长度动态 3–8）、thinking disabled 提速、AI 返回缺口只补发缺的条目；1.5.0 按网关实测（p90 约 22s、16% 429）：429 只冷却 4s 并放慢请求节奏、aiTimeout 45s、收到 429 时不再当成硬故障；1.6.0 新增官方 DeepSeek 备用源（⑥ᵇ 配置，默认 https://api.deepseek.com / deepseek-chat），本机 Magpie 不可达时自动落到官方，⑫ 可切「本机优先 / 官方优先」。
+// @version      1.7.0
+// @description  将 GitHub 界面（导航、下拉菜单、弹窗、工具提示、Shadow DOM 时间、关于简介、README、Issue/PR 等）自动译为简体中文。默认开启界面、仓库「关于」简介与 README 自动翻译，支持页内按钮无刷新还原/切换；内置多源在线翻译与快切熔断机制，支持配置 AI（本机 Magpie 模型可选取 / DeepSeek / 硅基流动 / 智谱 GLM / OpenAI 兼容）、百度及腾讯云翻译源；1.2.0 起 ⑥ 菜单直接拉取 Magpie /models 列表选模型；1.3.0 起失败不判死：源熔断只冷却 15s 并半开恢复，批次失败按 0.6s 起指数退避重试（最多 8 次），AI 输出条数对不齐时自动二分拆批、同批重复文案去重；1.4.0 取沉浸式「增强模式」：每批 8 条（按平均长度动态 3–8）、thinking disabled 提速、AI 返回缺口只补发缺的条目；1.5.0 按网关实测（p90 约 22s、16% 429）：429 只冷却 4s 并放慢请求节奏、aiTimeout 45s、收到 429 时不再当成硬故障；1.6.0 新增官方 DeepSeek 备用源（⑥ᵇ 配置，默认 https://api.deepseek.com / deepseek-chat），本机 Magpie 不可达时自动落到官方。1.7.0 起默认改用官方 DeepSeek（本机 Magpie 默认停用，⑫ 可切回）。
 // @description:en  Translate GitHub UI, About descriptions, and READMEs into Simplified Chinese automatically by default, with in-place toggle/restore buttons, 2026 React/Primer selectors, and resilient online translation providers.
 // @author       hahapkpk
 // @match        https://github.com/*
@@ -2297,8 +2297,8 @@
 
   async function translateTexts(texts) {
     let attempted = false;
-    // 优先源：creds.pref === 'deepseek' 时官方 DeepSeek 先，否则本机 Magpie 先；另一个自动兜底
-    const head = creds.pref === 'deepseek' ? ['deepseek', 'ai'] : ['ai', 'deepseek'];
+    // 默认：官方 DeepSeek（本机 Magpie 停用，不再打被限流的中转）；⑫ 切到 'ai' 才启用 Magpie 优先
+    const head = creds.pref === 'ai' ? ['ai', 'deepseek'] : ['deepseek'];
     const order = head.concat(CFG.providers.filter((p) => p !== 'ai' && p !== 'deepseek'));
     for (const name of order) {
       const fn = PROVIDERS[name];
@@ -3176,11 +3176,11 @@
       saveCreds();
       showToast('已保存官方 DeepSeek：' + model);
     });
-    GM_registerMenuCommand('⑫ 切换 AI 优先源：本机 Magpie ⇄ 官方 DeepSeek', () => {
-      creds.pref = creds.pref === 'deepseek' ? 'ai' : 'deepseek';
+    GM_registerMenuCommand('⑫ 切换 AI 源：官方 DeepSeek（默认）⇄ 本机 Magpie', () => {
+      creds.pref = creds.pref === 'ai' ? 'deepseek' : 'ai';
       saveCreds();
-      showToast('AI 优先源：' + (creds.pref === 'deepseek' ? '官方 DeepSeek' : '本机 Magpie') +
-        '（Magpie' + (isConfigured('ai') ? '已配' : '未配') + ' / DeepSeek' + (isConfigured('deepseek') ? '已配' : '未配') + '，另一个自动兜底）');
+      showToast('当前 AI 源：' + (creds.pref === 'ai' ? '本机 Magpie 优先（官方兜底）' : '官方 DeepSeek（Magpie 已停用）') +
+        '（Magpie' + (isConfigured('ai') ? '已配' : '未配') + ' / DeepSeek' + (isConfigured('deepseek') ? '已配' : '未配') + '）');
     });
     GM_registerMenuCommand('⑦ 清空所有自定义翻译密钥', () => {
       creds.baidu = null;
