@@ -2,8 +2,8 @@
 // @name         GitHub 中文化增强版
 // @name:en      GitHub Chinese Translator Pro
 // @namespace    https://github.com/hahapkpk/tools
-// @version      1.2.0
-// @description  将 GitHub 界面（导航、下拉菜单、弹窗、工具提示、Shadow DOM 时间、关于简介、README、Issue/PR 等）自动译为简体中文。默认开启界面、仓库「关于」简介与 README 自动翻译，支持页内按钮无刷新还原/切换；内置多源在线翻译与快切熔断机制，支持配置 AI（本机 Magpie 模型可选取 / DeepSeek / 硅基流动 / 智谱 GLM / OpenAI 兼容）、百度及腾讯云翻译源；1.2.0 起 ⑥ 菜单直接拉取 Magpie /models 列表选模型，AI 源固定 GitHub 官方术语表、批量 24 条 × 3 并发。
+// @version      1.3.0
+// @description  将 GitHub 界面（导航、下拉菜单、弹窗、工具提示、Shadow DOM 时间、关于简介、README、Issue/PR 等）自动译为简体中文。默认开启界面、仓库「关于」简介与 README 自动翻译，支持页内按钮无刷新还原/切换；内置多源在线翻译与快切熔断机制，支持配置 AI（本机 Magpie 模型可选取 / DeepSeek / 硅基流动 / 智谱 GLM / OpenAI 兼容）、百度及腾讯云翻译源；1.2.0 起 ⑥ 菜单直接拉取 Magpie /models 列表选模型；1.3.0 起失败不判死：源熔断只冷却 15s 并半开恢复，批次失败按 0.6s 起指数退避重试（最多 8 次），AI 输出条数对不齐时自动二分拆批、同批重复文案去重。
 // @description:en  Translate GitHub UI, About descriptions, and READMEs into Simplified Chinese automatically by default, with in-place toggle/restore buttons, 2026 React/Primer selectors, and resilient online translation providers.
 // @author       hahapkpk
 // @match        https://github.com/*
@@ -84,8 +84,11 @@
     apiDelay: 0,
     concurrency: 3,
     requestTimeout: 4500,
-    aiTimeout: 90000,
-    maxRetry: 2,
+    aiTimeout: 60000,
+    maxRetry: 8,
+    retryBaseMs: 600,
+    retryMaxMs: 30000,
+    providerCooldownMs: 15000,
     fullRescanMs: 4000,
     skipSelectors: [
       'pre', 'code', 'kbd', 'samp', 'var',
@@ -2151,7 +2154,18 @@
     const data = JSON.parse(res);
     const msg = (data.choices && data.choices[0] && data.choices[0].message) || {};
     const content = msg.content || msg.reasoning_content || '';
-    return alignAiResult(content, texts.length);
+    try {
+      return alignAiResult(content, texts.length);
+    } catch (e) {
+      // 模型偶尔合并/漏译几条：二分拆批重发，而不是整批报废掉到兜底源
+      if (texts.length > 1) {
+        const mid = Math.ceil(texts.length / 2);
+        const left = await aiBatch(texts.slice(0, mid));
+        const right = await aiBatch(texts.slice(mid));
+        return left.concat(right);
+      }
+      throw e;
+    }
   }
 
   const PROVIDERS = {
@@ -2176,9 +2190,10 @@
   function providerFail(name, err) {
     const st = providerState[name] || (providerState[name] = { fails: 0, until: 0 });
     const msg = err && err.message ? err.message : '';
+    if (msg === 'ai align') return; // 输出格式没对齐 ≠ 服务故障，交给 aiBatch 拆批重试
     st.fails += 1;
     if (st.fails >= 2) {
-      st.until = Date.now() + (msg === 'timeout' ? 30 : 60) * 1000;
+      st.until = Date.now() + (CFG.providerCooldownMs || 15000);
       st.fails = 0;
     }
   }
@@ -2188,14 +2203,19 @@
     if (st) st.fails = 0;
   }
 
+  let lastTlReason = ''; // 'cooldown'：所有源都在熔断冷却，不能算单条翻译失败
+
   async function translateTexts(texts) {
+    let attempted = false;
     for (const name of CFG.providers) {
       const fn = PROVIDERS[name];
       if (!fn || !providerAvailable(name)) continue;
+      attempted = true;
       try {
         const r = await fn(texts);
         if (Array.isArray(r) && r.length === texts.length) {
           providerOk(name);
+          lastTlReason = '';
           return r;
         }
         providerFail(name);
@@ -2206,6 +2226,7 @@
         }
       }
     }
+    lastTlReason = attempted ? 'error' : 'cooldown';
     return null;
   }
 
@@ -2284,6 +2305,26 @@
     return !!(parent.closest('h1,h2,h3,h4,h5,h6,strong,b,th') && !parent.closest('a') && /^[A-Z][A-Za-z-]+:?$/.test(text));
   }
 
+  // 失败重试：旧版 maxRetry=2 后 markUnitDone 把节点判死，一次网络抖动就整页永久出不来译文；
+  // 现在改成指数退避重排（retryBaseMs×1.8^n，封顶 retryMaxMs），源冷却期不计失败次数。
+  function retryUnit(u, cooling) {
+    if (isUnitDone(u) || u.__zhRetryTimer) return;
+    if (!cooling) {
+      u.__zhFail = (u.__zhFail || 0) + 1;
+      if (u.__zhFail > CFG.maxRetry) { markUnitDone(u); return; }
+    }
+    const base = cooling ? 2000 : (CFG.retryBaseMs || 600);
+    const delay = Math.min(base * Math.pow(1.8, Math.max(0, (u.__zhFail || 1) - 1)), CFG.retryMaxMs || 30000);
+    u.__zhRetryTimer = setTimeout(() => {
+      u.__zhRetryTimer = null;
+      if (isUnitDone(u)) return;
+      const host = unitHostEl(u);
+      if (!host || !host.isConnected) return; // 节点被 React 换掉，新节点交给 DOM 扫描捡
+      apiQueue.push([u]);
+      if (!apiRunning && !flushTimer) flushTimer = setTimeout(drainQueue, 60);
+    }, delay + Math.floor(Math.random() * 250));
+  }
+
   async function processGroup(units) {
     const todo = [];
     for (const u of units) {
@@ -2302,13 +2343,21 @@
     for (const group of chunkUnits(todo)) {
       const raw = group.map((u) => (unitText(u) || '').trim());
       const send = raw.map((t) => t.replace(/\s*\n+\s*/g, ' '));
-      const results = await translateTexts(send);
+      // 同批重复文案只发一次：AI 输出条数对齐更稳，也省 token
+      const uniq = [];
+      const slot = new Map();
+      const pick = send.map((t) => {
+        if (!slot.has(t)) { slot.set(t, uniq.length); uniq.push(t); }
+        return slot.get(t);
+      });
+      const results = await translateTexts(uniq);
       if (results) {
         for (let i = 0; i < group.length; i++) {
-          const zh = (results[i] || '').trim();
+          const zh = (results[pick[i]] || '').trim();
           const host = unitHostEl(group[i]);
           const skipped = host && host.isConnected && (group[i].kind === 'text' ? shouldSkip(host) : shouldSkipAttr(host));
-          if (zh && containsCJK(zh) && !skipped) {
+          if (skipped) continue;
+          if (zh && containsCJK(zh)) {
             cache.set(raw[i], zh);
             zhToEn.set(zh, raw[i]);
             if (host && host.isConnected) {
@@ -2316,15 +2365,15 @@
             } else if (group[i].kind === 'text') {
               applyByText(raw[i].replace(/\s+/g, ' ').trim(), zh);
             }
+            markUnitDone(group[i]);
+          } else {
+            retryUnit(group[i]); // 译文为空或不含中文：不判死，退避重试
           }
-          if (!skipped) markUnitDone(group[i]);
         }
         saveCache();
       } else {
-        for (const u of group) {
-          u.__zhFail = (u.__zhFail || 0) + 1;
-          if (u.__zhFail >= CFG.maxRetry) markUnitDone(u);
-        }
+        const cooling = lastTlReason === 'cooldown';
+        for (const u of group) retryUnit(u, cooling);
       }
     }
   }
@@ -2390,7 +2439,8 @@
       if (parent && parent.tagName === 'OPTION') { processedText.add(n); continue; }
       const allowZoneSingle = isProseHeadingOrLabel(parent, text) && (isReadmeContext(parent) || isIssueContext(parent));
       if (!/\s/.test(text) && !allowZoneSingle) { processedText.add(n); continue; }
-      if (!CFG.online || !parent) { processedText.add(n); continue; }
+      if (!CFG.online) continue; // 在线翻译关闭时不判死节点，重新打开还能翻
+      if (!parent) { processedText.add(n); continue; }
 
       queuedNodes.add(n);
       if (!pending.has(parent)) pending.set(parent, []);
@@ -3157,6 +3207,12 @@
 
     placeToggles();
     scan(document.body);
+
+    window.addEventListener('load', () => { if (document.body) scan(document.body); });
+    window.addEventListener('pageshow', () => { if (document.body) scan(document.body); });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && document.body) scan(document.body);
+    });
 
     [200, 600, 1300, 2500].forEach((ms) => {
       setTimeout(() => {
