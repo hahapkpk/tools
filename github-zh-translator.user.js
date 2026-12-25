@@ -1547,6 +1547,7 @@
     for (let i = 0; i + 1 < T2S_PAIRS.length; i += 2) m[T2S_PAIRS[i]] = T2S_PAIRS[i + 1];
     return m;
   })();
+  const KANA = /[\u3040-\u30FF]/; // 含假名视为日文，不做繁→简
   function hasTraditional(s) {
     for (let i = 0; i < s.length; i++) if (T2S_MAP[s[i]]) return true;
     return false;
@@ -2546,7 +2547,7 @@
         if (hit) { applyUnit(u, hit, false); processedText.add(n); continue; }
         const pat = patternTranslate(text);
         if (pat) { applyUnit(u, pat, false); processedText.add(n); continue; }
-      if (containsCJK(text) && hasTraditional(text)) {
+      if (containsCJK(text) && hasTraditional(text) && !KANA.test(text)) {
         const t2s = toSimplified(text);
         if (t2s !== text) { applyUnit(u, t2s, true); processedText.add(n); continue; }
       }
@@ -2847,7 +2848,7 @@
         const u = { kind: 'text', node: it.node };
         const hit = dictLookup(it.text) || patternTranslate(it.text);
         if (hit) { applyUnit(u, hit, false); processedText.add(it.node); continue; }
-        if (containsCJK(it.text) && hasTraditional(it.text)) {
+        if (containsCJK(it.text) && hasTraditional(it.text) && !KANA.test(it.text)) {
           const t2s = toSimplified(it.text);
           if (t2s !== it.text) { applyUnit(u, t2s, true); processedText.add(it.node); continue; }
         }
