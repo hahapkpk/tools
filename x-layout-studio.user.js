@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Layout Studio
 // @namespace    local.codex.x-layout-studio
-// @version      0.4.0
+// @version      0.4.1
 // @description  Drag to resize the X timeline column and post text, reclaim the empty right rail, compact the nav, and declutter the timeline.
 // @match        https://x.com/*
 // @match        https://pro.x.com/*
@@ -411,7 +411,10 @@ body.${SCRIPT_ID}-picking, body.${SCRIPT_ID}-picking * { cursor: crosshair !impo
     if (fontSize !== DEFAULTS.fontSize) {
       out.push(`
 /* Match the post body and any spans inside it: XDS sets font-size and
-   line-height with utility classes, so inheritance alone is not enough. */
+   line-height with utility classes, so inheritance alone is not enough.
+   Auto-translated bodies render as .whitespace-pre-wrap.wrap-anywhere WITHOUT
+   a lang attribute (only originals carry one), so POST_TEXT no longer keys on
+   [lang] — otherwise translated posts stayed at X's 15px default. */
 :is(${SEL.mainXds}, ${SEL.mainRwn}) :is(${POST_TEXT}),
 :is(${SEL.mainXds}, ${SEL.mainRwn}) :is(${POST_TEXT}) * {
   font-size: var(--xls-font-size) !important;
@@ -989,7 +992,9 @@ li[data-xls-folded-ad="1"] {
   const AD_LABEL = /^(?:来自\s*\S.*?\s*的广告|已推广|推广|广告|赞助(?:内容)?|Promoted(?:\s+by\s+.+)?|Sponsored(?:\s+by\s+.+)?|Ad(?:vertisement)?)$/i;
   const AD_DISCLOSURE = /^(?:来自\s*\S.*?\s*的广告|(?:Promoted|Sponsored)\s+by\s+.+)$/i;
   const AD_LABEL_AREA = 'header, footer, [data-testid="socialContext"], [data-testid="promotedIndicator"], [data-testid="adLabel"]';
-  const POST_TEXT = '[data-testid="tweetText"], .whitespace-pre-wrap.wrap-anywhere[lang]';
+  // No [lang] qualifier: X strips lang from auto-translated bodies, so keying on
+  // it left translated posts out of every font-size / text lookup.
+  const POST_TEXT = '[data-testid="tweetText"], .whitespace-pre-wrap.wrap-anywhere';
   const POST_IDENTITY = '[data-testid="User-Name"], .x-middot-group, [data-testid="card.wrapper"], [role="link"]:not(a)';
   const VIRTUAL_POST_LIST = '[id^="urt"] > ul';
   const VIRTUAL_POST_ROW = `${VIRTUAL_POST_LIST} > li[data-index]`;
