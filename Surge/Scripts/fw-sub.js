@@ -140,8 +140,8 @@ async function refresh(){
   save("state",st);
   return st;
 }
-function meter(left){
-  const k=Math.max(0,Math.min(10,Math.round(left/10)));
+function meter(used){
+  const k=Math.max(0,Math.min(10,Math.ceil(used/10)));
   return "█".repeat(k)+"░".repeat(10-k);
 }
 async function display(){
@@ -153,7 +153,7 @@ async function display(){
     const stale=(st.status||[]).includes(titles[i]+"用量");
     const left=Math.max(0,Math.min(100,100-Number(d.pct)))||0;
     return name+" · 余 "+d.left+" GiB"+
-      "\n剩 "+meter(left)+" "+left.toFixed(1)+"% · 已用 "+d.pct+"%"+
+      "\n"+meter(Number(d.pct))+" 剩 "+left.toFixed(1)+"%"+
       "\n到期 "+d.end+" · 重置 "+d.reset+(stale?" · 旧值 "+d.at:"");
   });
   const warn=(st.status||[]).length>0;
