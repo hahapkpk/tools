@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-26T05:57:59+00:00",
+  "updated_at_utc": "2026-12-26T13:10:46+00:00",
   "channel_count": 31,
   "stream_count": 38,
   "priority_channels": {
@@ -44,8 +44,8 @@
       "unverified_fallback": 1
     },
     "CCTV-9": {
-      "verified": 1,
-      "unverified_fallback": 0
+      "verified": 0,
+      "unverified_fallback": 1
     },
     "CCTV-10": {
       "verified": 0,
@@ -133,22 +133,21 @@
     }
   },
   "verification": {
-    "verified_entries": 4,
-    "unverified_fallback_entries": 34,
-    "rejected_candidates": 213,
-    "candidate_urls": 217,
+    "verified_entries": 3,
+    "unverified_fallback_entries": 35,
+    "rejected_candidates": 193,
+    "candidate_urls": 196,
     "rejected_reasons": {
-      "fetch_error": 74,
-      "slow": 71,
-      "segment_failed": 54,
-      "short_sample": 5,
-      "not_live": 2,
+      "fetch_error": 82,
+      "slow": 50,
+      "segment_failed": 48,
+      "high_latency": 4,
+      "short_sample": 3,
       "http_404": 2,
-      "high_latency": 1,
       "http_502": 1,
       "http_500": 1,
-      "timeout": 1,
-      "http_400": 1
+      "http_400": 1,
+      "not_live": 1
     },
     "min_speed_kib_s": 280,
     "max_start_latency_s": 4,
@@ -157,12 +156,12 @@
   "sources": [
     {
       "source": "OrangeWay520",
-      "downloaded": 366,
+      "downloaded": 364,
       "status": "ok"
     },
     {
       "source": "Lightconer",
-      "downloaded": 494,
+      "downloaded": 451,
       "status": "ok"
     },
     {
