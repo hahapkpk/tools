@@ -140,6 +140,10 @@ async function refresh(){
   save("state",st);
   return st;
 }
+function meter(left){
+  const k=Math.max(0,Math.min(10,Math.round(left/10)));
+  return "█".repeat(k)+"░".repeat(10-k);
+}
 async function display(){
   const data=read("data")||[], st=read("state")||{}, g=await api("/v1/policy_groups");
   const counts=pools.map(n=>(g[n]||[]).filter(x=>x.enabled).length);
@@ -147,7 +151,10 @@ async function display(){
     const d=data[i], name=titles[i]+" · "+counts[i]+" 节点";
     if(!d)return name+" · 暂无用量";
     const stale=(st.status||[]).includes(titles[i]+"用量");
-    return name+" · 余 "+d.left+" GiB · 已用 "+d.pct+"%\n到期 "+d.end+" · 重置 "+d.reset+(stale?" · 旧值 "+d.at:"");
+    const left=Math.max(0,Math.min(100,100-Number(d.pct)))||0;
+    return name+" · 余 "+d.left+" GiB"+
+      "\n剩 "+meter(left)+" "+left.toFixed(1)+"% · 已用 "+d.pct+"%"+
+      "\n到期 "+d.end+" · 重置 "+d.reset+(stale?" · 旧值 "+d.at:"");
   });
   const warn=(st.status||[]).length>0;
   if(warn)lines.push("待检查 "+st.status.join("、"));
