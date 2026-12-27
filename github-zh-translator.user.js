@@ -2,7 +2,7 @@
 // @name         GitHub 中文化增强版
 // @name:en      GitHub Chinese Translator Pro
 // @namespace    https://github.com/hahapkpk/tools
-// @version      1.9.0
+// @version      1.9.1
 // @description  将 GitHub 界面（导航、下拉菜单、弹窗、工具提示、Shadow DOM 时间、关于简介、README、Issue/PR 等）自动译为简体中文。默认开启界面、仓库「关于」简介与 README 自动翻译，支持页内按钮无刷新还原/切换；内置多源在线翻译与快切熔断机制，支持配置 AI（本机 Magpie 模型可选取 / DeepSeek / 硅基流动 / 智谱 GLM / OpenAI 兼容）、百度及腾讯云翻译源；1.2.0 起 ⑥ 菜单直接拉取 Magpie /models 列表选模型；1.3.0 起失败不判死：源熔断只冷却 15s 并半开恢复，批次失败按 0.6s 起指数退避重试（最多 8 次），AI 输出条数对不齐时自动二分拆批、同批重复文案去重；1.4.0 取沉浸式「增强模式」：每批 8 条（按平均长度动态 3–8）、thinking disabled 提速、AI 返回缺口只补发缺的条目；1.5.0 按网关实测（p90 约 22s、16% 429）：429 只冷却 4s 并放慢请求节奏、aiTimeout 45s、收到 429 时不再当成硬故障；1.6.0 新增官方 DeepSeek 备用源（⑥ᵇ 配置，默认 https://api.deepseek.com / deepseek-chat），本机 Magpie 不可达时自动落到官方。1.7.0 起默认改用官方 DeepSeek（本机 Magpie 默认停用，⑫ 可切回）。1.8.0 新增繁体中文正文自动转简体（内置 OpenCC 字表，覆盖 README / 关于简介等正文）。
 // @description:en  Translate GitHub UI, About descriptions, and READMEs into Simplified Chinese automatically by default, with in-place toggle/restore buttons, 2026 React/Primer selectors, and resilient online translation providers.
 // @author       hahapkpk
@@ -3126,7 +3126,8 @@
       #ghzh-settings{width:min(560px,100%);max-height:min(680px,calc(100vh - 32px));overflow:auto;background:#161b22;border:1px solid #30363d;border-radius:10px;box-shadow:0 16px 48px #010409;outline:0}
       .ghzh-settings-head{display:flex;align-items:center;justify-content:space-between;padding:16px 18px 12px;border-bottom:1px solid #30363d}.ghzh-settings-head h2{margin:0;font-size:16px;color:#f0f6fc}.ghzh-settings-close{font-size:20px;line-height:1;border:0;background:transparent;color:#8b949e;cursor:pointer;padding:4px 8px}.ghzh-settings-close:hover{color:#fff}
       .ghzh-settings-tabs{display:flex;gap:4px;padding:10px 12px 0}.ghzh-settings-tab{border:0;border-bottom:2px solid transparent;background:transparent;color:#8b949e;cursor:pointer;padding:9px 12px}.ghzh-settings-tab[aria-selected="true"]{color:#f0f6fc;border-bottom-color:#2f81f7}.ghzh-settings-tab:focus-visible,.ghzh-setting-action:focus-visible,.ghzh-settings-close:focus-visible{outline:2px solid #58a6ff;outline-offset:2px}
-      .ghzh-settings-content{padding:14px 16px 18px}.ghzh-settings-group{display:grid;gap:8px}.ghzh-setting-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;background:#0d1117;border:1px solid #21262d;border-radius:7px}.ghzh-setting-row span{min-width:0}.ghzh-setting-row small{display:block;color:#8b949e;margin-top:3px}.ghzh-setting-action{border:1px solid #30363d;border-radius:6px;background:#21262d;color:#f0f6fc;cursor:pointer;padding:6px 10px;white-space:nowrap}.ghzh-setting-action:hover{background:#30363d}.ghzh-setting-action.danger{color:#ff7b72;border-color:#6e3630}.ghzh-settings-panel[hidden]{display:none}
+      .ghzh-settings-content{padding:14px 16px 18px}.ghzh-settings-group{display:grid;gap:8px}.ghzh-setting-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;background:#0d1117;border:1px solid #21262d;border-radius:7px}.ghzh-setting-row span{min-width:0}.ghzh-setting-row small{display:block;color:#8b949e;margin-top:3px}.ghzh-setting-action{border:1px solid #30363d;border-radius:6px;background:#21262d;color:#f0f6fc;cursor:pointer;padding:6px 10px;white-space:nowrap}.ghzh-setting-action:hover{background:#30363d}.ghzh-setting-action.danger{color:#ff7b72;border-color:#6e3630}.ghzh-setting-action:disabled{opacity:.45;cursor:not-allowed}.ghzh-settings-panel[hidden]{display:none}
+      .ghzh-magpie{display:grid;gap:8px;padding:10px 12px;background:#0d1117;border:1px solid #21262d;border-radius:7px}.ghzh-magpie-bar{display:flex;align-items:center;gap:8px}.ghzh-magpie-bar strong{font-size:13px;color:#f0f6fc}.ghzh-magpie-status{flex:1;min-width:0;font-size:12px;color:#8b949e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ghzh-magpie-status.is-error{color:#ff7b72}.ghzh-magpie-search{width:100%;box-sizing:border-box;background:#161b22;border:1px solid #30363d;border-radius:6px;color:#f0f6fc;padding:6px 9px;font:13px inherit}.ghzh-magpie-search:focus-visible{outline:2px solid #58a6ff;outline-offset:1px}.ghzh-magpie-list{display:grid;gap:4px;max-height:200px;overflow:auto}.ghzh-magpie-item{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;text-align:left;border:1px solid #21262d;border-radius:6px;background:#161b22;color:#e6edf3;cursor:pointer;padding:6px 9px;font:12px ui-monospace,SFMono-Regular,Consolas,monospace;word-break:break-all}.ghzh-magpie-item:hover{border-color:#30363d}.ghzh-magpie-item[aria-selected="true"]{border-color:#2f81f7;background:#1c2d41}.ghzh-magpie-item:focus-visible{outline:2px solid #58a6ff;outline-offset:1px}.ghzh-magpie-badge{flex:none;font:11px inherit;color:#7ee787;border:1px solid #238636;border-radius:10px;padding:0 6px}.ghzh-magpie-empty{font-size:12px;color:#8b949e;padding:6px 2px}.ghzh-magpie-foot{display:flex;align-items:center;justify-content:space-between;gap:8px}.ghzh-magpie-hint{min-width:0;font-size:12px;color:#8b949e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ghzh-magpie-confirm{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid #6e3630;border-radius:6px;font-size:12px;color:#ffdcd7}.ghzh-magpie-confirm[hidden]{display:none}.ghzh-magpie-confirm .ghzh-magpie-confirm-actions{display:flex;gap:6px}
     `;
     (document.head || document.documentElement).appendChild(style);
   }
@@ -3216,6 +3217,7 @@
         panels[i].hidden = i !== index;
       });
       if (focus) tabButtons[index].focus();
+      if (index === 1 && magpieError && magpieLoaded === false) loadMagpieModels();
     };
     [['general', '常规'], ['sources', '翻译源'], ['maintenance', '维护']].forEach(([name, label], index) => {
       const panel = document.createElement('div');
@@ -3258,6 +3260,154 @@
     addSwitch('README 正文', '默认自动翻译仓库说明', '⑨', () => autoPrefs.readme);
     addSwitch('Issue/PR 正文', '默认自动翻译正文与评论', '⑩', () => autoPrefs.issue);
     row(panels[0], '立即重扫当前页', '重新扫描动态内容，不刷新页面', actionButton('立即重扫', '②'));
+
+    // —— Magpie 共享模型：每次打开设置实时读取本机 /v1/models，点选后显式应用 ——
+    const MAGPIE_BASE = 'http://127.0.0.1:3425/v1';
+    const isLocalBase = (url) => /^(https?:\/\/)?(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/i.test(String(url || ''));
+    const magpieKey = () => (creds.ai && isLocalBase(creds.ai.baseUrl) && creds.ai.apiKey) ? creds.ai.apiKey : 'magpie';
+    const magpieBox = document.createElement('div');
+    magpieBox.className = 'ghzh-magpie';
+    const magpieBar = document.createElement('div');
+    magpieBar.className = 'ghzh-magpie-bar';
+    const magpieTitle = document.createElement('strong');
+    magpieTitle.textContent = 'Magpie 共享模型';
+    const magpieStatus = document.createElement('span');
+    magpieStatus.className = 'ghzh-magpie-status';
+    magpieStatus.setAttribute('role', 'status');
+    magpieStatus.setAttribute('aria-live', 'polite');
+    const magpieRefresh = settingButton('刷新', () => loadMagpieModels());
+    magpieRefresh.setAttribute('aria-label', '刷新 Magpie 模型列表');
+    magpieBar.append(magpieTitle, magpieStatus, magpieRefresh);
+    const magpieSearch = document.createElement('input');
+    magpieSearch.type = 'text';
+    magpieSearch.className = 'ghzh-magpie-search';
+    magpieSearch.placeholder = '搜索模型…';
+    magpieSearch.setAttribute('aria-label', '搜索 Magpie 模型');
+    magpieSearch.autocomplete = 'off';
+    magpieSearch.spellcheck = false;
+    const magpieList = document.createElement('div');
+    magpieList.className = 'ghzh-magpie-list';
+    magpieList.setAttribute('role', 'listbox');
+    magpieList.setAttribute('aria-label', 'Magpie 共享模型');
+    const magpieConfirm = document.createElement('div');
+    magpieConfirm.className = 'ghzh-magpie-confirm';
+    magpieConfirm.hidden = true;
+    const magpieConfirmText = document.createElement('span');
+    magpieConfirmText.textContent = '将替换当前自定义 AI 配置（地址与密钥），改为本机 Magpie。';
+    const magpieConfirmActions = document.createElement('span');
+    magpieConfirmActions.className = 'ghzh-magpie-confirm-actions';
+    const magpieCancel = settingButton('取消', () => { magpieConfirm.hidden = true; });
+    const magpieAgree = settingButton('确认替换', () => applyMagpieModel(true), 'danger');
+    magpieConfirmActions.append(magpieCancel, magpieAgree);
+    magpieConfirm.append(magpieConfirmText, magpieConfirmActions);
+    const magpieFoot = document.createElement('div');
+    magpieFoot.className = 'ghzh-magpie-foot';
+    const magpieHint = document.createElement('span');
+    magpieHint.className = 'ghzh-magpie-hint';
+    const magpieApply = settingButton('使用此模型', () => applyMagpieModel(false));
+    magpieApply.disabled = true;
+    magpieFoot.append(magpieHint, magpieApply);
+    magpieBox.append(magpieBar, magpieSearch, magpieList, magpieConfirm, magpieFoot);
+    panels[1].appendChild(magpieBox);
+
+    let magpieIds = [];
+    let magpiePicked = '';
+    let magpieSeq = 0;
+    let magpieError = false;
+    let magpieLoaded = false;
+    const magpieCurrent = () => (creds.ai && isLocalBase(creds.ai.baseUrl)) ? String(creds.ai.model || '') : '';
+    const renderMagpie = () => {
+      const q = magpieSearch.value.trim().toLowerCase();
+      const shown = magpieIds.filter((id) => !q || id.toLowerCase().includes(q));
+      magpieList.textContent = '';
+      if (!magpieIds.length) {
+        const empty = document.createElement('div');
+        empty.className = 'ghzh-magpie-empty';
+        empty.textContent = magpieError ? '未能读取 Magpie 模型，可点「刷新」重试，或使用下方手动配置。' : 'Magpie 暂无共享模型';
+        magpieList.appendChild(empty);
+      } else if (!shown.length) {
+        const empty = document.createElement('div');
+        empty.className = 'ghzh-magpie-empty';
+        empty.textContent = '没有匹配「' + magpieSearch.value.trim() + '」的模型';
+        magpieList.appendChild(empty);
+      }
+      shown.forEach((id) => {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'ghzh-magpie-item';
+        item.setAttribute('role', 'option');
+        item.setAttribute('aria-selected', String(id === magpiePicked));
+        const name = document.createElement('span');
+        name.textContent = id;
+        item.appendChild(name);
+        if (id === magpieCurrent()) {
+          const badge = document.createElement('span');
+          badge.className = 'ghzh-magpie-badge';
+          badge.textContent = '当前';
+          item.appendChild(badge);
+        }
+        item.addEventListener('click', () => {
+          magpiePicked = id;
+          magpieConfirm.hidden = true;
+          renderMagpie();
+        });
+        magpieList.appendChild(item);
+      });
+      magpieApply.disabled = !magpiePicked || !magpieIds.includes(magpiePicked);
+      if (magpiePicked) {
+        const switching = creds.pref !== 'ai' ? '（AI 优先源将切到 Magpie）' : '';
+        magpieHint.textContent = '已选：' + magpiePicked + switching;
+        magpieHint.title = magpiePicked + switching;
+      } else {
+        magpieHint.textContent = magpieIds.length ? '先在上方选择一个模型' : '';
+        magpieHint.title = '';
+      }
+    };
+    const applyMagpieModel = (confirmed) => {
+      if (!magpiePicked || !magpieIds.includes(magpiePicked)) return;
+      const replacingRemote = !!(creds.ai && creds.ai.baseUrl && !isLocalBase(creds.ai.baseUrl));
+      if (replacingRemote && !confirmed) {
+        magpieConfirm.hidden = false;
+        magpieAgree.focus();
+        return;
+      }
+      creds.ai = { baseUrl: MAGPIE_BASE, apiKey: magpieKey(), model: magpiePicked };
+      creds.pref = 'ai';
+      saveCreds();
+      magpieConfirm.hidden = true;
+      showToast('已切换到 Magpie 模型：' + magpiePicked);
+      settingsRefresh();
+    };
+    const loadMagpieModels = async () => {
+      const seq = ++magpieSeq;
+      magpieError = false;
+      magpieStatus.classList.remove('is-error');
+      magpieStatus.textContent = '正在读取…';
+      magpieRefresh.disabled = true;
+      try {
+        const ids = await fetchAiModelList(MAGPIE_BASE, magpieKey());
+        if (seq !== magpieSeq || !backdrop.isConnected) return;
+        magpieIds = Array.from(new Set(ids.map((x) => String(x || '').trim()).filter(Boolean)))
+          .sort((a, b) => a.localeCompare(b));
+        magpieLoaded = true;
+        const cur = magpieCurrent();
+        if (cur && magpieIds.includes(cur)) magpiePicked = cur;
+        else if (!magpieIds.includes(magpiePicked)) magpiePicked = '';
+        magpieStatus.textContent = magpieIds.length ? ('共 ' + magpieIds.length + ' 个共享模型') : 'Magpie 暂无共享模型';
+        if (!magpieIds.length) magpieStatus.classList.add('is-error');
+      } catch (e) {
+        if (seq !== magpieSeq || !backdrop.isConnected) return;
+        magpieError = true;
+        magpieStatus.classList.add('is-error');
+        magpieStatus.textContent = magpieLoaded ? '刷新失败，列表可能不是最新' : '读取失败，请确认本机 Magpie 已启动';
+      } finally {
+        if (seq === magpieSeq) magpieRefresh.disabled = false;
+      }
+      if (seq === magpieSeq && backdrop.isConnected) renderMagpie();
+    };
+    magpieSearch.addEventListener('input', renderMagpie);
+    refreshers.push(renderMagpie);
+
     const current = document.createElement('div');
     current.className = 'ghzh-setting-row';
     current.setAttribute('role', 'status');
@@ -3269,7 +3419,7 @@
     row(panels[1], '切换 AI 优先源', '沿用原有优先级与免费源回退逻辑', actionButton('切换源', '⑫'));
     [['DeepSeek', 'deepseek', '⑥ᵇ'], ['Magpie', 'ai', '⑥'], ['兼容 AI', 'ai', '⑥'], ['百度翻译', 'baidu', '④'], ['腾讯云翻译', 'tencentcloud', '⑤']].forEach(([label, name, prefix]) => {
       const button = actionButton('配置', prefix);
-      row(panels[1], label, name === 'ai' ? '共享原有 AI 配置槽；支持选模型或手填模型 ID' : '复用原配置入口，不展示密钥', button);
+      row(panels[1], label, name === 'ai' ? '上方实时列表可直接选；也可手动填写地址与模型 ID' : '复用原配置入口，不展示密钥', button);
       refreshers.push(() => {
         button.textContent = isConfigured(name) ? '已配置 · 修改' : '配置';
         button.setAttribute('aria-label', '配置 ' + label);
@@ -3293,6 +3443,7 @@
     settingsRefresh = () => refreshers.forEach((refresh) => refresh());
     settingsRefresh();
     activateTab(0, false);
+    loadMagpieModels();
     backdrop.addEventListener('click', (e) => { if (e.target === backdrop) closeSettings(); });
     backdrop.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
@@ -3300,7 +3451,7 @@
         e.stopPropagation();
         closeSettings();
       } else if (e.key === 'Tab') {
-        const focusable = Array.from(dialog.querySelectorAll('button:not(:disabled), summary'))
+        const focusable = Array.from(dialog.querySelectorAll('button:not(:disabled), summary, input:not(:disabled)'))
           .filter((el) => el.getClientRects().length && el.tabIndex >= 0);
         const first = focusable[0];
         const last = focusable[focusable.length - 1];
