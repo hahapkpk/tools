@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         京东/淘宝评价图片墙
 // @namespace    https://github.com/hahapkpk/tools
-// @version      0.5.31
+// @version      0.5.32
 // @description  将京东和淘宝/天猫评价图视频以纵向滚动图片墙展示。支持当前商品筛选、预览幻灯片自动播放。
 // @match        https://item.jd.com/*
 // @match        https://detail.tmall.com/*
@@ -69,6 +69,7 @@
       ...incoming,
       text: existing.text,
       meta: existing.meta,
+      spec: incoming.spec || existing.spec,
       poster: incoming.poster || existing.poster
     };
   }
@@ -107,6 +108,23 @@
         return media.slice();
       }
     };
+  }
+
+  function pickDominantSpec(items) {
+    const counts = new Map();
+    (items || []).forEach((item) => {
+      const spec = String(item?.spec || '').trim();
+      if (spec) counts.set(spec, (counts.get(spec) || 0) + 1);
+    });
+    let best = '';
+    let bestCount = 0;
+    counts.forEach((count, spec) => {
+      if (count > bestCount) {
+        best = spec;
+        bestCount = count;
+      }
+    });
+    return best;
   }
 
   function filterMedia(items, filter) {
@@ -157,7 +175,7 @@
   const DEFAULT_CONTEXT_WIDTH = 420;
   const MIN_CONTEXT_WIDTH = 320;
   const MAX_CONTEXT_WIDTH = 700;
-  const SCRIPT_VERSION = '0.5.31';
+  const SCRIPT_VERSION = '0.5.32';
   const PREVIEW_ZOOM_MIN = 1;
   const PREVIEW_ZOOM_MAX = 5;
 
@@ -751,14 +769,15 @@
       const text = String(info.commentData || '').trim().replace(/\s+/g, ' ');
       const meta = [info.newCommentDate, info.productSpecifications].filter(Boolean).join(' ');
       const reviewKey = String(info.id || info.commentId || info.commentIdStr || info.orderId || '');
+      const spec = String(info.productSpecifications || info.skuName || info.spec || '').trim();
       info.pictureInfoList.forEach((media) => {
         const poster = absoluteMediaUrl(media.picURL || media.coverUrl || '');
         const videoSrc = absoluteMediaUrl(media.videoPlayUrl || media.videoUrl || media.playUrl || '');
         const imageSrc = absoluteMediaUrl(media.largePicURL || media.picURL || '');
         if (String(media.mediaType) === '2' && videoSrc) {
-          items.push({ type: 'video', src: videoSrc, poster, text, meta, ...(reviewKey ? { reviewKey } : {}) });
+          items.push({ type: 'video', src: videoSrc, poster, text, meta, ...(reviewKey ? { reviewKey } : {}), ...(spec ? { spec } : {}) });
         } else if (imageSrc) {
-          items.push({ type: 'image', src: imageSrc, poster, text, meta, ...(reviewKey ? { reviewKey } : {}) });
+          items.push({ type: 'image', src: imageSrc, poster, text, meta, ...(reviewKey ? { reviewKey } : {}), ...(spec ? { spec } : {}) });
         }
       });
     }
@@ -1060,9 +1079,11 @@
 
   const adapters = {
     jd: {
-      // The review list is now paged by scrolling JD's own modal (its requests carry h5st),
-      // and JD risk control starts challenging when pages are pulled faster than ~1 per 2.5s.
-      autoLoadMinInterval: 2600,
+      // The review list is now paged by scrolling JD's own modal (its requests carry h5st).
+      // JD risk control challenges (京东验证) when pages are pulled fast, so keep the
+      // auto-loader slow (5s/page) and cap it at 4 pages per scroll gesture.
+      autoLoadMinInterval: 5000,
+      autoLoadBurstLimit: 4,
       findMount(doc) {
         return doc.querySelector('.left-tabs-nav');
       },
@@ -1269,6 +1290,8 @@
 .rmw-filter:hover, .rmw-size:hover, .rmw-current-product:hover, .rmw-sync:hover, .rmw-close:hover { background:#f8fafd; border-color:#c9d7f1; box-shadow:0 1px 2px rgba(60,64,67,.12); }
 .rmw-filter.is-active, .rmw-size.is-active, .rmw-current-product.is-active { border-color:#1a73e8; color:#1a73e8; background:#e8f0fe; }
 .rmw-loaded { margin-left:auto; color:#5f6368; font-size:13px; white-space:nowrap; }
+.rmw-current-spec { color:#1a73e8; font-size:13px; max-width:320px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rmw-current-spec:empty { display:none; }
 .rmw-sync { color:#1a73e8; }
 .rmw-close { width:36px; padding:0; border-color:transparent; color:#5f6368; font-size:24px; line-height:30px; }
 #${IDS.grid} { flex:1; display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); align-content:start; gap:14px; overflow-y:auto; overflow-x:hidden; overflow-anchor:none; padding:18px 20px 30px; background:#fff; }
@@ -1776,6 +1799,7 @@
     const filterGroup = makeElement(doc, 'div', 'rmw-group', '');
     const sizeGroup = makeElement(doc, 'div', 'rmw-group', '');
     const currentProduct = makeElement(doc, 'button', 'rmw-current-product', '当前商品');
+    const currentSpec = makeElement(doc, 'span', 'rmw-current-spec', '');
     const loaded = makeElement(doc, 'span', 'rmw-loaded', '');
     const sync = makeElement(doc, 'button', 'rmw-sync', '同步');
     const close = makeElement(doc, 'button', 'rmw-close', '×');
@@ -1795,7 +1819,7 @@
       button.dataset.value = value;
       sizeGroup.appendChild(button);
     });
-    toolbar.append(filterGroup, sizeGroup, currentProduct, loaded, sync, close);
+    toolbar.append(filterGroup, sizeGroup, currentProduct, currentSpec, loaded, sync, close);
     modal.appendChild(toolbar);
     const grid = makeElement(doc, 'main', '', '');
     grid.id = IDS.grid;
@@ -1833,6 +1857,7 @@
     let lastScrollTop = 0;
     let lastScrollTime = Date.now();
     let lastAutoLoadAt = 0;
+    let autoLoadBurstUsed = 0;
     let taskGeneration = 0;
     let dismissed = false;
     const loadProgressTracker = createLoadProgressTracker();
@@ -1894,11 +1919,17 @@
       wallSession.rememberView({ previewKey: '' });
       grid.querySelectorAll('.rmw-current').forEach((node) => node.classList.remove('rmw-current'));
     }
+    function updateCurrentSpecLabel() {
+      const label = currentProductActive ? pickDominantSpec(controller.items()) : '';
+      if (currentSpec.textContent !== label) currentSpec.textContent = label;
+      currentSpec.title = label;
+    }
     function renderWall(emptyMessage) {
       const sessionSnapshot = wallSession.snapshot();
       grid.className = `rmw-size-${sessionSnapshot.cardSize}`;
       const visible = filterMedia(controller.items(), sessionSnapshot.mediaFilter);
       updateLoadedText(sessionSnapshot, visible.length);
+      updateCurrentSpecLabel();
       filterGroup.querySelectorAll('.rmw-filter').forEach((button) => {
         button.classList.toggle('is-active', button.dataset.value === sessionSnapshot.mediaFilter);
       });
@@ -1970,7 +2001,7 @@
           nearBottom,
           loadingState: wallSession.snapshot().loadingState
         })) {
-          requestMore();
+          requestMore(false);
         } else if (added && userRequestedMore && nearBottom) {
           scheduleAutoLoad(false);
         }
@@ -2074,6 +2105,8 @@
       autoLoadTimer = null;
       if (!isCurrentTask(generation)) return;
       if (!nativeRoot || autoLoadRounds >= AUTO_LOAD_MAX_ROUNDS || autoLoadIdleRounds >= AUTO_LOAD_IDLE_LIMIT) return;
+      const burstLimit = Number(adapter.autoLoadBurstLimit) || 0;
+      if (burstLimit && autoLoadBurstUsed >= burstLimit) return;
       const minInterval = Number(adapter.autoLoadMinInterval) || 0;
       if (minInterval && lastAutoLoadAt) {
         const wait = minInterval - (Date.now() - lastAutoLoadAt);
@@ -2084,6 +2117,7 @@
       }
       if (!wallSession.beginLoad()) return;
       lastAutoLoadAt = Date.now();
+      autoLoadBurstUsed += 1;
       autoLoadRounds += 1;
       renderWall('当前筛选尚未加载出图片/视频，请在原评价窗口切换筛选或滚动后重试。');
       let moved = false;
@@ -2191,8 +2225,9 @@
       checkFilter();
     }
 
-    function requestMore() {
+    function requestMore(resetBurst = true) {
       userRequestedMore = true;
+      if (resetBurst !== false) autoLoadBurstUsed = 0;
       if (!nativeRoot) {
         requestNativeReviews(0);
         return;
@@ -2235,6 +2270,7 @@
       nativeRoot = adapter.findNativeRoot(doc);
       currentProductActive = !currentProductActive;
       currentProduct.classList.toggle('is-active', currentProductActive);
+      updateCurrentSpecLabel();
       if (currentProductActive) {
         const behavior = adapter.openCurrentProductFilter(nativeRoot);
         if (behavior === 'interactive') {
