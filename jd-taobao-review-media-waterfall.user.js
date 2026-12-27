@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         京东/淘宝评价图片墙
 // @namespace    https://github.com/hahapkpk/tools
-// @version      0.5.30
+// @version      0.5.31
 // @description  将京东和淘宝/天猫评价图视频以纵向滚动图片墙展示。支持当前商品筛选、预览幻灯片自动播放。
 // @match        https://item.jd.com/*
 // @match        https://detail.tmall.com/*
@@ -157,7 +157,7 @@
   const DEFAULT_CONTEXT_WIDTH = 420;
   const MIN_CONTEXT_WIDTH = 320;
   const MAX_CONTEXT_WIDTH = 700;
-  const SCRIPT_VERSION = '0.5.30';
+  const SCRIPT_VERSION = '0.5.31';
   const PREVIEW_ZOOM_MIN = 1;
   const PREVIEW_ZOOM_MAX = 5;
 
@@ -882,6 +882,17 @@
     }
   }
 
+  // JD moved the review list off /client.action onto path-style function endpoints
+  // (e.g. https://api.m.jd.com/getCommentListPage). Match both shapes so the
+  // response capture keeps seeing the review payloads.
+  function isJdCommentApiUrl(url) {
+    const value = String(url || '');
+    if (!/api\.m\.jd\.com\//i.test(value)) return false;
+    return /\/client\.action\b/i.test(value)
+      || /\/getCommentListPage\b/i.test(value)
+      || /[?&]functionId=[^&]*(?:comment|rate)/i.test(value);
+  }
+
   function installJdResponseCapture(host, onMedia) {
     if (!host || !onMedia) return () => {};
     const captureKey = '__reviewMediaWallJdResponseCapture';
@@ -951,7 +962,7 @@
         return originalOpen.call(this, method, url, ...args);
       };
       XHR.prototype.send = function send(...args) {
-        if (/api\.m\.jd\.com\/client\.action/.test(this.__rmwJdResponseUrl || '')) {
+        if (isJdCommentApiUrl(this.__rmwJdResponseUrl || '')) {
           capture.lastRequest = {
             url: this.__rmwJdResponseUrl,
             method: this.__rmwJdResponseMethod || 'GET',
@@ -977,7 +988,7 @@
       host.fetch = function fetch(input, ...args) {
         const url = String(typeof input === 'string' ? input : input?.url || '');
         const body = args[0]?.body || input?.body || '';
-        const shouldCapture = /api\.m\.jd\.com\/client\.action/.test(url) && !capture.internalRequest;
+        const shouldCapture = isJdCommentApiUrl(url) && !capture.internalRequest;
         if (shouldCapture) {
           capture.lastRequest = {
             url,
@@ -1049,6 +1060,9 @@
 
   const adapters = {
     jd: {
+      // The review list is now paged by scrolling JD's own modal (its requests carry h5st),
+      // and JD risk control starts challenging when pages are pulled faster than ~1 per 2.5s.
+      autoLoadMinInterval: 2600,
       findMount(doc) {
         return doc.querySelector('.left-tabs-nav');
       },
@@ -1818,6 +1832,7 @@
     let scrollSpeed = 0;
     let lastScrollTop = 0;
     let lastScrollTime = Date.now();
+    let lastAutoLoadAt = 0;
     let taskGeneration = 0;
     let dismissed = false;
     const loadProgressTracker = createLoadProgressTracker();
@@ -2059,7 +2074,16 @@
       autoLoadTimer = null;
       if (!isCurrentTask(generation)) return;
       if (!nativeRoot || autoLoadRounds >= AUTO_LOAD_MAX_ROUNDS || autoLoadIdleRounds >= AUTO_LOAD_IDLE_LIMIT) return;
+      const minInterval = Number(adapter.autoLoadMinInterval) || 0;
+      if (minInterval && lastAutoLoadAt) {
+        const wait = minInterval - (Date.now() - lastAutoLoadAt);
+        if (wait > 40) {
+          autoLoadTimer = root.setTimeout(() => runAutoLoad(generation), wait);
+          return;
+        }
+      }
       if (!wallSession.beginLoad()) return;
+      lastAutoLoadAt = Date.now();
       autoLoadRounds += 1;
       renderWall('当前筛选尚未加载出图片/视频，请在原评价窗口切换筛选或滚动后重试。');
       let moved = false;
