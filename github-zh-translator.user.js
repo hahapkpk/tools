@@ -2,7 +2,7 @@
 // @name         GitHub 中文化增强版
 // @name:en      GitHub Chinese Translator Pro
 // @namespace    https://github.com/hahapkpk/tools
-// @version      1.8.0
+// @version      1.9.0
 // @description  将 GitHub 界面（导航、下拉菜单、弹窗、工具提示、Shadow DOM 时间、关于简介、README、Issue/PR 等）自动译为简体中文。默认开启界面、仓库「关于」简介与 README 自动翻译，支持页内按钮无刷新还原/切换；内置多源在线翻译与快切熔断机制，支持配置 AI（本机 Magpie 模型可选取 / DeepSeek / 硅基流动 / 智谱 GLM / OpenAI 兼容）、百度及腾讯云翻译源；1.2.0 起 ⑥ 菜单直接拉取 Magpie /models 列表选模型；1.3.0 起失败不判死：源熔断只冷却 15s 并半开恢复，批次失败按 0.6s 起指数退避重试（最多 8 次），AI 输出条数对不齐时自动二分拆批、同批重复文案去重；1.4.0 取沉浸式「增强模式」：每批 8 条（按平均长度动态 3–8）、thinking disabled 提速、AI 返回缺口只补发缺的条目；1.5.0 按网关实测（p90 约 22s、16% 429）：429 只冷却 4s 并放慢请求节奏、aiTimeout 45s、收到 429 时不再当成硬故障；1.6.0 新增官方 DeepSeek 备用源（⑥ᵇ 配置，默认 https://api.deepseek.com / deepseek-chat），本机 Magpie 不可达时自动落到官方。1.7.0 起默认改用官方 DeepSeek（本机 Magpie 默认停用，⑫ 可切回）。1.8.0 新增繁体中文正文自动转简体（内置 OpenCC 字表，覆盖 README / 关于简介等正文）。
 // @description:en  Translate GitHub UI, About descriptions, and READMEs into Simplified Chinese automatically by default, with in-place toggle/restore buttons, 2026 React/Primer selectors, and resilient online translation providers.
 // @author       hahapkpk
@@ -16,6 +16,7 @@
 // @downloadURL  https://raw.githubusercontent.com/hahapkpk/tools/main/github-zh-translator.user.js
 // @grant        GM_xmlhttpRequest
 // @grant        GM_registerMenuCommand
+// @grant        GM.registerMenuCommand
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @connect      clients5.google.com
@@ -3096,23 +3097,248 @@
       scan(document.body);
       showToast('在线翻译已开启');
     }
+    if (settingsRefresh) settingsRefresh();
+  }
+
+  let settingsPanel = null;
+  let settingsMenuRegistered = false;
+  let settingsActionPending = false;
+
+  function confirmDanger(message) {
+    return typeof window.confirm === 'function' && window.confirm(message + '\n\n此操作不可撤销。');
+  }
+
+  function settingButton(label, action, className) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'ghzh-setting-action' + (className ? ' ' + className : '');
+    button.textContent = label;
+    button.addEventListener('click', action);
+    return button;
+  }
+
+  function ensureSettingsStyle() {
+    if (document.getElementById('ghzh-settings-style')) return;
+    const style = document.createElement('style');
+    style.id = 'ghzh-settings-style';
+    style.textContent = `
+      #ghzh-settings-backdrop{position:fixed;inset:0;z-index:2147483646;background:rgba(1,4,9,.72);display:flex;align-items:center;justify-content:center;padding:16px;font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#e6edf3}
+      #ghzh-settings{width:min(560px,100%);max-height:min(680px,calc(100vh - 32px));overflow:auto;background:#161b22;border:1px solid #30363d;border-radius:10px;box-shadow:0 16px 48px #010409;outline:0}
+      .ghzh-settings-head{display:flex;align-items:center;justify-content:space-between;padding:16px 18px 12px;border-bottom:1px solid #30363d}.ghzh-settings-head h2{margin:0;font-size:16px;color:#f0f6fc}.ghzh-settings-close{font-size:20px;line-height:1;border:0;background:transparent;color:#8b949e;cursor:pointer;padding:4px 8px}.ghzh-settings-close:hover{color:#fff}
+      .ghzh-settings-tabs{display:flex;gap:4px;padding:10px 12px 0}.ghzh-settings-tab{border:0;border-bottom:2px solid transparent;background:transparent;color:#8b949e;cursor:pointer;padding:9px 12px}.ghzh-settings-tab[aria-selected="true"]{color:#f0f6fc;border-bottom-color:#2f81f7}.ghzh-settings-tab:focus-visible,.ghzh-setting-action:focus-visible,.ghzh-settings-close:focus-visible{outline:2px solid #58a6ff;outline-offset:2px}
+      .ghzh-settings-content{padding:14px 16px 18px}.ghzh-settings-group{display:grid;gap:8px}.ghzh-setting-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;background:#0d1117;border:1px solid #21262d;border-radius:7px}.ghzh-setting-row span{min-width:0}.ghzh-setting-row small{display:block;color:#8b949e;margin-top:3px}.ghzh-setting-action{border:1px solid #30363d;border-radius:6px;background:#21262d;color:#f0f6fc;cursor:pointer;padding:6px 10px;white-space:nowrap}.ghzh-setting-action:hover{background:#30363d}.ghzh-setting-action.danger{color:#ff7b72;border-color:#6e3630}.ghzh-settings-panel[hidden]{display:none}
+    `;
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  let settingsReturnFocus = null;
+  let settingsRefresh = null;
+
+  function closeSettings() {
+    if (!settingsPanel) return;
+    settingsPanel.remove();
+    settingsPanel = null;
+    settingsRefresh = null;
+    if (settingsReturnFocus && settingsReturnFocus.isConnected) settingsReturnFocus.focus();
+    settingsReturnFocus = null;
+  }
+
+  function openSettings() {
+    if (settingsPanel && settingsPanel.isConnected) {
+      settingsPanel.querySelector('.ghzh-settings-close').focus();
+      return;
+    }
+    ensureSettingsStyle();
+    settingsReturnFocus = document.activeElement;
+    const backdrop = document.createElement('div');
+    backdrop.id = 'ghzh-settings-backdrop';
+    backdrop.setAttribute('data-zh-skip', '');
+    const dialog = document.createElement('section');
+    dialog.id = 'ghzh-settings';
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    dialog.setAttribute('aria-labelledby', 'ghzh-settings-title');
+    dialog.tabIndex = -1;
+    const head = document.createElement('div');
+    head.className = 'ghzh-settings-head';
+    const title = document.createElement('h2');
+    title.id = 'ghzh-settings-title';
+    title.textContent = 'GitHub 中文化 · 设置';
+    const close = settingButton('×', closeSettings);
+    close.className = 'ghzh-settings-close';
+    close.setAttribute('aria-label', '关闭设置');
+    head.append(title, close);
+    const tabs = document.createElement('div');
+    tabs.className = 'ghzh-settings-tabs';
+    tabs.setAttribute('role', 'tablist');
+    tabs.setAttribute('aria-label', '设置分类');
+    const content = document.createElement('div');
+    content.className = 'ghzh-settings-content';
+    const panels = [];
+    const tabButtons = [];
+    const refreshers = [];
+    const actions = getMenuActions();
+    const runAction = async (prefix, button) => {
+      if (settingsActionPending) return;
+      settingsActionPending = true;
+      button.setAttribute('aria-busy', 'true');
+      try {
+        await actions.find((action) => action.id === prefix).run();
+      } catch (e) {
+        showToast('操作未完成，请重试');
+      } finally {
+        settingsActionPending = false;
+        button.removeAttribute('aria-busy');
+        if (settingsRefresh) settingsRefresh();
+      }
+    };
+    const row = (panel, label, detail, button) => {
+      const element = document.createElement('div');
+      element.className = 'ghzh-setting-row';
+      const text = document.createElement('span');
+      text.textContent = label;
+      if (detail) {
+        const small = document.createElement('small');
+        small.textContent = detail;
+        text.appendChild(small);
+      }
+      element.append(text, button);
+      panel.appendChild(element);
+    };
+    const actionButton = (label, prefix, danger) => {
+      const button = settingButton(label, () => runAction(prefix, button), danger ? 'danger' : '');
+      return button;
+    };
+    const activateTab = (index, focus) => {
+      tabButtons.forEach((tab, i) => {
+        tab.setAttribute('aria-selected', String(i === index));
+        tab.tabIndex = i === index ? 0 : -1;
+        panels[i].hidden = i !== index;
+      });
+      if (focus) tabButtons[index].focus();
+    };
+    [['general', '常规'], ['sources', '翻译源'], ['maintenance', '维护']].forEach(([name, label], index) => {
+      const panel = document.createElement('div');
+      panel.id = 'ghzh-settings-panel-' + name;
+      panel.className = 'ghzh-settings-panel ghzh-settings-group';
+      panel.setAttribute('role', 'tabpanel');
+      panel.setAttribute('aria-labelledby', 'ghzh-settings-tab-' + name);
+      const tab = settingButton(label, () => activateTab(index, false));
+      tab.id = 'ghzh-settings-tab-' + name;
+      tab.className = 'ghzh-settings-tab';
+      tab.setAttribute('role', 'tab');
+      tab.setAttribute('aria-controls', panel.id);
+      tab.addEventListener('keydown', (e) => {
+        let next = index;
+        if (e.key === 'ArrowRight') next = (index + 1) % 3;
+        else if (e.key === 'ArrowLeft') next = (index + 2) % 3;
+        else if (e.key === 'Home') next = 0;
+        else if (e.key === 'End') next = 2;
+        else return;
+        e.preventDefault();
+        activateTab(next, true);
+      });
+      panels.push(panel);
+      tabButtons.push(tab);
+      tabs.appendChild(tab);
+      content.appendChild(panel);
+    });
+    const addSwitch = (label, detail, prefix, getState) => {
+      const button = actionButton('', prefix);
+      button.setAttribute('role', 'switch');
+      button.setAttribute('aria-label', label);
+      refreshers.push(() => {
+        button.textContent = getState() ? '已开启' : '已关闭';
+        button.setAttribute('aria-checked', String(getState()));
+      });
+      row(panels[0], label, detail, button);
+    };
+    addSwitch('在线翻译', 'Alt+T 快速切换；关闭后仅使用本地词表', '①', () => CFG.online);
+    addSwitch('关于简介', '默认自动翻译仓库简介', '⑧', () => autoPrefs.about);
+    addSwitch('README 正文', '默认自动翻译仓库说明', '⑨', () => autoPrefs.readme);
+    addSwitch('Issue/PR 正文', '默认自动翻译正文与评论', '⑩', () => autoPrefs.issue);
+    row(panels[0], '立即重扫当前页', '重新扫描动态内容，不刷新页面', actionButton('立即重扫', '②'));
+    const current = document.createElement('div');
+    current.className = 'ghzh-setting-row';
+    current.setAttribute('role', 'status');
+    panels[1].appendChild(current);
+    refreshers.push(() => {
+      current.textContent = '当前 AI 源：' + (creds.pref === 'ai'
+        ? 'Magpie / 兼容 AI 优先，DeepSeek 兜底' : '官方 DeepSeek 优先，Magpie / 兼容 AI 停用');
+    });
+    row(panels[1], '切换 AI 优先源', '沿用原有优先级与免费源回退逻辑', actionButton('切换源', '⑫'));
+    [['DeepSeek', 'deepseek', '⑥ᵇ'], ['Magpie', 'ai', '⑥'], ['兼容 AI', 'ai', '⑥'], ['百度翻译', 'baidu', '④'], ['腾讯云翻译', 'tencentcloud', '⑤']].forEach(([label, name, prefix]) => {
+      const button = actionButton('配置', prefix);
+      row(panels[1], label, name === 'ai' ? '共享原有 AI 配置槽；支持选模型或手填模型 ID' : '复用原配置入口，不展示密钥', button);
+      refreshers.push(() => {
+        button.textContent = isConfigured(name) ? '已配置 · 修改' : '配置';
+        button.setAttribute('aria-label', '配置 ' + label);
+      });
+    });
+    row(panels[2], '清空翻译缓存', '仅清除翻译结果，不修改偏好与密钥', actionButton('清空缓存', '③', true));
+    row(panels[2], '清空自定义密钥', '删除所有自定义源配置，执行前需确认', actionButton('清空密钥', '⑦', true));
+    const legacy = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = '高级菜单 / 兼容入口（①②③…）';
+    legacy.className = 'ghzh-settings-legacy';
+    legacy.appendChild(summary);
+    actions.forEach(({ id, label }) => {
+      legacy.appendChild(actionButton(label, id, id === '③' || id === '⑦'));
+    });
+    panels[2].appendChild(legacy);
+    dialog.append(head, tabs, content);
+    backdrop.appendChild(dialog);
+    document.body.appendChild(backdrop);
+    settingsPanel = backdrop;
+    settingsRefresh = () => refreshers.forEach((refresh) => refresh());
+    settingsRefresh();
+    activateTab(0, false);
+    backdrop.addEventListener('click', (e) => { if (e.target === backdrop) closeSettings(); });
+    backdrop.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeSettings();
+      } else if (e.key === 'Tab') {
+        const focusable = Array.from(dialog.querySelectorAll('button:not(:disabled), summary'))
+          .filter((el) => el.getClientRects().length && el.tabIndex >= 0);
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      }
+    });
+    close.focus();
   }
 
   function registerMenu() {
-    if (typeof GM_registerMenuCommand !== 'function') return;
+    if (settingsMenuRegistered) return;
+    const register = typeof GM_registerMenuCommand === 'function'
+      ? GM_registerMenuCommand
+      : (typeof GM !== 'undefined' && typeof GM.registerMenuCommand === 'function'
+        ? GM.registerMenuCommand.bind(GM) : null);
+    if (!register) return;
+    register('GitHub 中文化设置', openSettings);
+    settingsMenuRegistered = true;
+  }
 
-    GM_registerMenuCommand('① 切换在线翻译（开关 / Alt+T）', toggleOnlineMode);
-    GM_registerMenuCommand('② 立即重新扫描翻译当前页', () => {
+  function getMenuActions() {
+    const actions = [];
+    const addAction = (label, run) => actions.push({ id: label.split(' ')[0], label, run });
+
+    addAction('① 切换在线翻译（开关 / Alt+T）', toggleOnlineMode);
+    addAction('② 立即重新扫描翻译当前页', () => {
       scan(document.body);
       placeToggles();
       showToast('已重新扫描当前页面');
     });
-    GM_registerMenuCommand('③ 清空翻译缓存', () => {
+    addAction('③ 清空翻译缓存', () => {
+      if (!confirmDanger('确定清空翻译缓存吗？')) return;
       cache.clear();
       writeStore(CACHE_KEY, '');
       showToast('已清空本地翻译缓存');
     });
-    GM_registerMenuCommand('④ 设置百度翻译（APPID / 密钥）', () => {
+    addAction('④ 设置百度翻译（APPID / 密钥）', () => {
       const appid = window.prompt('百度翻译 APPID（留空清除）：', (creds.baidu && creds.baidu.appid) || '');
       if (appid === null) return;
       const key = window.prompt('百度翻译密钥（留空清除）：', (creds.baidu && creds.baidu.key) || '');
@@ -3121,7 +3347,7 @@
       saveCreds();
       showToast('已保存百度翻译配置');
     });
-    GM_registerMenuCommand('⑤ 设置腾讯云机器翻译（SecretId / SecretKey）', () => {
+    addAction('⑤ 设置腾讯云机器翻译（SecretId / SecretKey）', () => {
       const sid = window.prompt('腾讯云 SecretId（留空清除）：', (creds.tencentcloud && creds.tencentcloud.secretId) || '');
       if (sid === null) return;
       const skey = window.prompt('腾讯云 SecretKey（留空清除）：', (creds.tencentcloud && creds.tencentcloud.secretKey) || '');
@@ -3132,7 +3358,7 @@
       saveCreds();
       showToast('已保存腾讯云翻译配置');
     });
-    GM_registerMenuCommand('⑥ 设置 AI 翻译（本机 Magpie 模型可选取）', async () => {
+    addAction('⑥ 设置 AI 翻译（本机 Magpie 模型可选取）', async () => {
       const MAGPIE = 'http://127.0.0.1:3425/v1';
       const base = window.prompt(
         '接口地址 Base URL（本机 Magpie：' + MAGPIE + '）',
@@ -3169,7 +3395,7 @@
       saveCreds();
       showToast('已保存 AI 翻译：' + model);
     });
-    GM_registerMenuCommand('⑥ᵇ 设置官方 DeepSeek（异地 / Magpie 不可达时自动用）', async () => {
+    addAction('⑥ᵇ 设置官方 DeepSeek（异地 / Magpie 不可达时自动用）', async () => {
       const DS = 'https://api.deepseek.com';
       const base = window.prompt('官方 DeepSeek Base URL（默认 https://api.deepseek.com）', (creds.deepseek && creds.deepseek.baseUrl) || DS);
       if (base === null) return;
@@ -3202,13 +3428,14 @@
       saveCreds();
       showToast('已保存官方 DeepSeek：' + model);
     });
-    GM_registerMenuCommand('⑫ 切换 AI 源：官方 DeepSeek（默认）⇄ 本机 Magpie', () => {
+    addAction('⑫ 切换 AI 源：官方 DeepSeek（默认）⇄ 本机 Magpie', () => {
       creds.pref = creds.pref === 'ai' ? 'deepseek' : 'ai';
       saveCreds();
       showToast('当前 AI 源：' + (creds.pref === 'ai' ? '本机 Magpie 优先（官方兜底）' : '官方 DeepSeek（Magpie 已停用）') +
         '（Magpie' + (isConfigured('ai') ? '已配' : '未配') + ' / DeepSeek' + (isConfigured('deepseek') ? '已配' : '未配') + '）');
     });
-    GM_registerMenuCommand('⑦ 清空所有自定义翻译密钥', () => {
+    addAction('⑦ 清空所有自定义翻译密钥', () => {
+      if (!confirmDanger('确定清空所有自定义翻译密钥吗？')) return;
       creds.baidu = null;
       creds.tencentcloud = null;
       creds.ai = null;
@@ -3216,7 +3443,7 @@
       saveCreds();
       showToast('已清空所有自定义翻译密钥');
     });
-    GM_registerMenuCommand('⑧ 切换默认自动翻译「关于」简介', () => {
+    addAction('⑧ 切换默认自动翻译「关于」简介', () => {
       autoPrefs.about = !autoPrefs.about;
       saveAutoPref('about');
       pageState.about = autoPrefs.about;
@@ -3226,7 +3453,7 @@
       translateZone('about');
       showToast('默认自动翻译「关于」简介：' + (autoPrefs.about ? '开' : '关'));
     });
-    GM_registerMenuCommand('⑨ 切换默认自动翻译 README 正文', () => {
+    addAction('⑨ 切换默认自动翻译 README 正文', () => {
       autoPrefs.readme = !autoPrefs.readme;
       saveAutoPref('readme');
       pageState.readme = autoPrefs.readme;
@@ -3236,7 +3463,7 @@
       translateZone('readme');
       showToast('默认自动翻译 README 正文：' + (autoPrefs.readme ? '开' : '关'));
     });
-    GM_registerMenuCommand('⑩ 切换默认自动翻译 Issue/PR 正文', () => {
+    addAction('⑩ 切换默认自动翻译 Issue/PR 正文', () => {
       autoPrefs.issue = !autoPrefs.issue;
       saveAutoPref('issue');
       pageState.issue = autoPrefs.issue;
@@ -3246,6 +3473,7 @@
       translateZone('issue');
       showToast('默认自动翻译 Issue/PR 正文：' + (autoPrefs.issue ? '开' : '关'));
     });
+    return actions;
   }
 
   /* ============================================================
@@ -3356,7 +3584,8 @@
   }
 
   function boot() {
-    if (typeof document === 'undefined' || !document.body) return;
+    if (typeof document === 'undefined' || !document.body || window.__ghZhTranslatorBooted) return;
+    window.__ghZhTranslatorBooted = true;
     refreshPageState();
     applyTitleTranslation();
     registerMenu();
