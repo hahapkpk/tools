@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ChatGPT 对话导出 · PDF / Markdown / PNG
 // @namespace    https://github.com/hahapkpk/tools
-// @version      1.2.0
+// @version      1.3.0
 // @updateURL    https://raw.githubusercontent.com/hahapkpk/tools/main/chatgpt-conversation-export.user.js
 // @downloadURL  https://raw.githubusercontent.com/hahapkpk/tools/main/chatgpt-conversation-export.user.js
 // @description  在本机整理已加载的对话，支持逐条选择、滚动收集、长图和分页 PDF。
@@ -10,6 +10,8 @@
 // @run-at       document-idle
 // @noframes
 // @grant        GM_registerMenuCommand
+// @grant        GM_xmlhttpRequest
+// @connect      images.openai.com
 // @license      MIT
 // ==/UserScript==
 
@@ -61,15 +63,33 @@
       const delim = n.matches('.katex-display,[display="block"]') ? '$$' : '$';
       return el(delim.length === 2 ? 'div' : 'span', tex ? delim + tex + delim : n.querySelector('.katex-html')?.textContent || n.textContent, 'math');
     }
+    // Some charts use empty CSS boxes, without SVG or a canvas.
+    if (n.matches('[data-d-component="box"][data-d-has-height]') && n.childElementCount===1) {
+      const fill=n.firstElementChild;
+      const width=fill.style.width;
+      if (fill.matches('[data-d-has-width]:empty') && width.endsWith('%') &&
+          parseFloat(width)>=0 && parseFloat(width)<=100 && !n.textContent.trim()) {
+        const track=el('div',null,'track'), bar=el('div');
+        const color=getComputedStyle(fill).backgroundColor;
+        if (color && color!=='rgba(0, 0, 0, 0)') {
+          bar.style.backgroundColor=color;
+          bar.style.width=width;
+          track.append(bar);
+          return track;
+        }
+      }
+    }
     if (tag === 'svg') {
       if ((n.viewBox?.baseVal.width || n.clientWidth) < 80 && n.clientWidth < 80) return null;
       return picture(n, n.querySelector('title')?.textContent || '图表');
     }
     if (tag === 'img') {
-      if (n.matches('[role="presentation"],[data-testid*="avatar"]') || (n.width && n.width <= 24 && n.height <= 24)) return null;
+      if (n.closest('[data-d-component="favicon"]') || n.matches('[role="presentation"],[data-testid*="avatar"]') || (n.width && n.width <= 24 && n.height <= 24)) return null;
       return picture(n, n.alt);
     }
     if (tag === 'canvas') return picture(n, '画布');
+    if (n.matches('[data-d-component="popover-trigger"][role="button"]') &&
+        n.querySelector('[data-d-component="badge"]')) return el('span',n.textContent,'citation');
     if (tag === 'button' || n.matches('[role="button"]')) {
       const img = n.querySelector('img:not([role="presentation"])');
       if (img && (img.naturalWidth > 60 || img.alt)) return convert(img);
@@ -105,6 +125,8 @@
       const part = convert(child);
       if (part) out.append(part);
     }
+    if (n.matches('[data-d-component="card"]') && out.querySelector('.track'))
+      out.classList.add('chart');
     if (!out.hasChildNodes() && !/^(hr|br|td|th)$/.test(tag)) return null;
     return out;
   }
@@ -308,7 +330,42 @@
     c.width=1;
     return data;
   }
-  async function prepare(items,markdownOnly=false) {
+  // Retry only the original OpenAI image host. Never forward cookies or page headers.
+  function remotePhoto(src) {
+    if (src?.localName!=='img') return null;
+    try {
+      const url=new URL(src.currentSrc || src.src);
+      if (url.origin==='https://images.openai.com' && !url.username && !url.password)
+        return url.href;
+    } catch {}
+    return null;
+  }
+  async function photoData(url) {
+    if (typeof GM_xmlhttpRequest!=='function') throw Error('图片权限不可用');
+    const blob=await new Promise((resolve,reject)=>{
+      const fail=()=>reject(Error('图片读取失败'));
+      GM_xmlhttpRequest({
+        method:'GET',url,anonymous:true,redirect:'error',responseType:'blob',timeout:12000,
+        onerror:fail,ontimeout:fail,onabort:fail,
+        onload:r=>{
+          const b=r.response;
+          if (r.status!==200 || !b?.size || b.size>20*1024*1024 ||
+              !/^image\/(jpeg|png|webp|avif|gif)$/i.test(b.type)) return fail();
+          resolve(b);
+        }
+      });
+    });
+    const data=await new Promise((resolve,reject)=>{
+      const reader=new FileReader();
+      reader.onload=()=>resolve(reader.result);
+      reader.onerror=()=>reject(Error('图片解码失败'));
+      reader.readAsDataURL(blob);
+    });
+    await decode(data);
+    return data;
+  }
+  async function prepare(items,markdownOnly=false,printing=false) {
+    const photos=new Map();
     let missing = 0;
     const out = [];
     for (const m of items) {
@@ -323,19 +380,33 @@
         }
       }
       const originals = all(m.body,'img');
-      let i = 0;
-      for (const img of all(body,'img')) {
-        const source = media.get(originals[i++]);
-        try { img.src = await snapshot(source,img,markdownOnly); }
-        catch {
-          missing++;
-          const card=img.parentElement?.parentElement?.parentElement;
-          if (!markdownOnly && (img.closest('.products') ||
-              (card?.matches('div') && card.children.length===2 && card.lastElementChild.matches('div') &&
-              !card.lastElementChild.contains(img) && card.lastElementChild.querySelector('p strong') &&
-              card.textContent.length<200))) img.remove();
-          else img.replaceWith(el('span',markdownOnly ? '〔'+img.alt+' · 图片未能嵌入〕' : '〔图片未嵌入〕','fallback'));
-        }
+      const images=all(body,'img');
+      for (let offset=0;offset<images.length;offset+=4) {
+        await Promise.all(images.slice(offset,offset+4).map(async (img,i)=>{
+          const source = media.get(originals[offset+i]);
+          try { img.src = await snapshot(source,img,markdownOnly); }
+          catch {
+            const url=remotePhoto(source);
+            if (url) {
+              try {
+                if (!photos.has(url)) photos.set(url,photoData(url));
+                img.src=await photos.get(url);
+                return;
+              } catch {
+                if (printing && source.naturalWidth) {
+                  try { img.src=url; await img.decode(); return; } catch {}
+                }
+              }
+            }
+            missing++;
+            const card=img.parentElement?.parentElement?.parentElement;
+            if (!markdownOnly && (img.closest('.products') ||
+                (card?.matches('div') && card.children.length===2 && card.lastElementChild.matches('div') &&
+                !card.lastElementChild.contains(img) && card.lastElementChild.querySelector('p strong') &&
+                card.textContent.length<200))) img.remove();
+            else img.replaceWith(el('span',markdownOnly ? '〔'+img.alt+' · 图片未能嵌入〕' : '〔图片未嵌入〕','fallback'));
+          }
+        }));
       }
       out.push({role:m.role,body});
     }
@@ -383,15 +454,31 @@
     .pair{display:flex;justify-content:space-between;gap:12px;align-items:center;border-bottom:1px solid #e3eded;break-inside:avoid}
     .pair>p{margin:5px 0}
     .products{display:flex;gap:8px;break-inside:avoid;margin:10px 0}
-    .products>div{flex:1 1 0;min-width:0;background:#f2f7f7;padding:9px;font-size:14px}
+    .products>div{flex:1 1 0;min-width:0;color:#555;font-size:14px;line-height:1.45}
+    .products a{color:#151515;text-decoration:underline dotted #999;text-underline-offset:3px}
+    .citation{font-size:11px;color:#666;background:#f2f2f2;border-radius:9px;padding:1px 5px;margin-left:4px}
+    .chart{border:1px solid #ddd;border-radius:14px;padding:14px;margin:12px 0}
+    .chart>h3{font-size:17px;margin:0 0 6px}
+    .chart>span{display:block;font-size:14px;color:#595959}
+    .chart .pair{border:0}
+    .chart>div{margin:8px 0;break-inside:avoid}
+    .chart>div>p{margin:3px 0}
+    .chart img.diagram{margin:4px auto}
+    .track{height:23px;background:#f2f2f2;border-radius:5px;overflow:hidden;break-inside:avoid}
+    .track>div{height:100%;border-radius:inherit}
+    .photoRow{display:flex;gap:14px;align-items:center;break-inside:avoid}
+    .photoRow>div:first-child{flex:0 0 116px}
+    .photoRow>div:last-child{flex:1;min-width:0}
+    .photoRow img{width:116px;height:87px;border-radius:10px}
     .products p{margin:2px 0}
-    .products img{height:100px;margin:0 auto 6px}
+    .products img{width:100%;height:auto;aspect-ratio:4/3;object-fit:contain;margin:0 auto 8px;border:1px solid #eee;border-radius:13px}
     .a4 p{margin-block:8px}
     .a4 .products p{margin:2px 0}
     .a4 .pair p{margin:5px 0}
     .a4 :is(td,th)>p{margin:0}
     .a4 table{font-size:14px;line-height:1.5;margin:10px 0}
     .a4 th,.a4 td{padding:5px 8px}
+    .a4 table.dense :is(th,td){padding-block:3px}
     .a4 table.wide{font-size:13px}
     .a4 .wide :is(th,td){padding:5px}
     thead{display:table-header-group;break-inside:avoid;break-after:avoid}
@@ -401,7 +488,7 @@
     @page{size:A4 portrait;margin:15mm}
     @media print{.paper{width:680px;padding:0;font-size:15px}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}img{max-height:230mm}}
   `;
-  async function sheet(items,name,docMode,a4=true) {
+  async function sheet(items,name,docMode,a4=true,numbered=true) {
     const frame = el('iframe');
     frame.setAttribute('aria-hidden','true');
     frame.style.cssText='position:fixed;top:0;left:-12000px;width:808px;height:900px;border:0;pointer-events:none';
@@ -413,6 +500,8 @@
       doc.head.lastChild.setAttribute('charset','utf-8');
       doc.title = name;
       doc.head.append(el('style',sheetCSS));
+      if (numbered && a4) doc.head.append(el('style',
+        '@page{@bottom-right{content:counter(page) " / " counter(pages);font:9pt Arial;color:#5c6e75}}'));
       const paper = el('div',null,docMode ? 'paper document' : 'paper');
       if (!docMode) paper.append(el('div','CHATGPT   /   '+items.length+' 条消息','kicker'));
       paper.append(el('div',name,'title'));
@@ -431,12 +520,20 @@
       for (const table of all(paper,'table')) {
         if (!table.tHead && table.rows[0]?.matches(':has(th):not(:has(td))'))
           table.createTHead().append(table.rows[0]);
+        if (a4 && table.rows.length>=14) table.classList.add('dense');
         if (table.rows[0]?.cells.length >= 6) table.classList.add('wide');
         let node=table;
         while (!node.previousElementSibling && node.parentElement && node.parentElement!==paper)
           node=node.parentElement;
         const lead=node.previousElementSibling;
         if (lead?.matches('p') && lead.textContent.length<=65) lead.classList.add('lead');
+      }
+      for (const img of all(paper,'img:not(.diagram)')) {
+        const row=img.parentElement?.parentElement?.parentElement;
+        if (row?.matches('div') && row.children.length===2 && !row.closest('.products') &&
+            row.firstElementChild.contains(img) && row.lastElementChild.matches('div') &&
+            row.lastElementChild.querySelector('p strong') && row.textContent.length<200)
+          row.classList.add('photoRow');
       }
       for (const box of all(paper,'div')) {
         if (box.children.length<=4 && box.textContent.length<240 && !box.querySelector('table,pre') &&
@@ -452,7 +549,7 @@
       doc.body.append(paper);
       await Promise.all(all(paper,'img').map(img=>img.decode()));
       await doc.fonts.ready;
-      if (a4) for (const table of all(paper,'table')) {
+      if (a4) for (const table of all(paper,'table,.chart')) {
         if (table.offsetHeight < pageLimit*.62) table.classList.add('keep');
       }
       if (paper.offsetWidth!==(a4?680:W) || !paper.offsetHeight) throw Error('排版失败，请刷新页面后重试。');
@@ -473,7 +570,7 @@
       for (const r of range.getClientRects()) add(r);
     }
     const groups=[], headers=[];
-    for (const e of all(paper,'img,tr,.speaker,.title,h1,h2,h3,h4,h5,h6,pre,blockquote,.user .body,.products,.lead,.kicker,.pair,div.keep')) {
+    for (const e of all(paper,'img,tr,.speaker,.title,h1,h2,h3,h4,h5,h6,pre,blockquote,.user .body,.products,.lead,.kicker,.pair,div.keep,.photoRow,.track,.chart>div')) {
       const r=e.getBoundingClientRect();
       if (e.matches('tr,img') && r.height < limit*.95) {
         boxes.push([Math.floor(r.top),Math.floor(r.bottom)]);
@@ -533,7 +630,8 @@
       const src=originals[i], rect=src.getBoundingClientRect();
       const placeholder=el('div');
       placeholder.style.cssText='visibility:hidden;width:'+rect.width+'px;height:'+rect.height+'px';
-      placeholder.style.margin=paper.ownerDocument.defaultView.getComputedStyle(src).margin;
+      const style=paper.ownerDocument.defaultView.getComputedStyle(src);
+      placeholder.style.margin=style.marginTop+' auto '+style.marginBottom;
       node.replaceWith(placeholder);
       return {src,rect};
     });
@@ -593,7 +691,7 @@
     return {data:await result,filter:'FlateDecode'};
   }
 
-  async function pdf(paper,progress) {
+  async function pdf(paper,progress,numbered=true) {
     const pageWidth=595.28,pageHeight=841.89,scale=72/96, left=(pageWidth-paper.offsetWidth*scale)/2;
     const cuts=pages(paper,pageLimit);
     const draw=painter(paper,3);
@@ -626,7 +724,7 @@
       obj(id,'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+pageWidth+' '+pageHeight+'] /Resources << /XObject << /Im '+(id+1)+' 0 R >> /Font << /F1 3 0 R >> >> /Contents '+(id+2)+' 0 R >>');
       obj(id+1,'<< /Type /XObject /Subtype /Image /Width '+c.width+' /Height '+c.height+' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /'+filter+' /Length '+data.size+' >>',data);
       c.width=1;
-      const stream=bytes('q '+(paper.offsetWidth*scale)+' 0 0 '+ht+' '+left+' '+(pageHeight-42.5-Number(ht)).toFixed(3)+' cm /Im Do Q\nBT /F1 9 Tf 0.36 0.43 0.46 rg 495 18 Td ('+(i+1)+' / '+cuts.length+') Tj ET');
+      const stream=bytes('q '+(paper.offsetWidth*scale)+' 0 0 '+ht+' '+left+' '+(pageHeight-42.5-Number(ht)).toFixed(3)+' cm /Im Do Q'+(numbered ? '\nBT /F1 9 Tf 0.36 0.43 0.46 rg 495 18 Td ('+(i+1)+' / '+cuts.length+') Tj ET' : ''));
       obj(id+2,'<< /Length '+stream.length+' >>',stream);
     }
     const start=pos;
@@ -678,7 +776,7 @@
 
   const host=el('div');
   host.id='gpt-export-local';
-  host.dataset.exportVersion='1.2.0';
+  host.dataset.exportVersion='1.3.0';
   const hostCSS='all:initial!important;display:block!important;position:fixed!important;right:16px!important;bottom:clamp(88px,16vh,188px)!important;z-index:2147483600!important;color-scheme:light!important';
   // Some page initializers hide extra body children. Restore only our own host.
   function ensureMounted() {
@@ -743,6 +841,9 @@
   head.append(el('strong','导出对话'),close);
   const actions=el('div',null,'actions'),choices=el('div',null,'list'),status=el('div','','status'),formats=el('div',null,'formats');
   status.setAttribute('role','status');
+  const pageOption=el('label',null,'identity'),pageNumbers=el('input');
+  pageNumbers.type='checkbox'; pageNumbers.checked=true;
+  pageOption.append(pageNumbers,el('span','导出页码（PDF 和打印）'));
   const identity=el('label',null,'identity'),documentMode=el('input');
   documentMode.type='checkbox'; documentMode.checked=true;
   identity.append(documentMode,el('span','文档模式（隐藏消息数、编号和署名）'));
@@ -793,23 +894,23 @@
     }
   }
   async function save(type) {
-    const chosen=selected(),docMode=documentMode.checked,name=nameInput.value.trim()||defaultTitle(docMode);
+    const chosen=selected(),numbered=pageNumbers.checked,docMode=documentMode.checked,name=nameInput.value.trim()||defaultTitle(docMode);
     if(!chosen.length) return;
     status.textContent='正在整理 '+chosen.length+' 条消息…';
-    const {out,missing}=await prepare(chosen,type==='md');
+    const {out,missing}=await prepare(chosen,type==='md',type==='print');
     const warn=missing ? ' · '+missing+' 张图片无法嵌入' : '';
     guard();
     let blob,ext=type;
     if(type==='md') blob=new Blob([markdown(out,name,docMode)],{type:'text/markdown;charset=utf-8'});
     else {
-      const {frame,paper}=await sheet(out,name,docMode,type!=='png');
+      const {frame,paper}=await sheet(out,name,docMode,type!=='png',numbered);
       let printing=false;
       try {
         guard();
         if (type==='print') {
           const win=frame.contentWindow;
           win.addEventListener('afterprint',()=>setTimeout(()=>frame.remove(),500),{once:true});
-          status.textContent='请选择“另存为 PDF”'+(docMode?'，并关闭浏览器的“页眉和页脚”':'')+warn;
+          status.textContent='请选择“另存为 PDF”，并关闭浏览器的“页眉和页脚”'+warn;
           win.print(); printing=true;
           setTimeout(()=>frame.remove(),180000);
           return;
@@ -818,7 +919,7 @@
           guard();
           status.textContent='正在生成 '+type.toUpperCase()+' · '+(i+1)+' / '+count;
         };
-        blob=await (type==='pdf' ? pdf : png)(paper,progress);
+        blob=await (type==='pdf' ? pdf : png)(paper,progress,numbered);
         if(blob.type==='application/zip') ext='zip';
       } finally { if(!printing) frame.remove(); }
     }
@@ -828,7 +929,7 @@
   }
   actions.append(button('全选',()=>choose(()=>true)),button('清空',()=>choose(()=>false)),button('仅回答',()=>choose(m=>m.role==='assistant')),button('滚动收集',()=>run(async()=>{const data=await scan();guard();setList(data);})));
   for (const [label,type] of [['PDF','pdf'],['Markdown','md'],['PNG 长图','png']]) formats.append(button(label,()=>run(()=>save(type))));
-  panel.append(head,nameInput,actions,choices,identity,status,formats,button('打印 / 另存为可复制文字的 PDF',()=>run(()=>save('print')),'print'),el('div','长对话可先滚动收集，再核对首尾。文档模式会按顺序合并所选正文，取消勾选可保留对话样式。高清 PDF 为图片版，超长 PNG 会分段打包。','note'));
+  panel.append(head,nameInput,actions,choices,identity,pageOption,status,formats,button('打印 / 另存为可复制文字的 PDF',()=>run(()=>save('print')),'print'),el('div','长对话可先滚动收集，再核对首尾。文档模式会按顺序合并所选正文，取消勾选可保留对话样式。高清 PDF 为图片版，超长 PNG 会分段打包。','note'));
   root.append(launch,panel); ensureMounted();
   document.addEventListener('keydown',e=>{
     if(e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code==='KeyE' && !e.repeat) {
