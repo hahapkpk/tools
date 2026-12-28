@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>预览与编辑</title><link rel="stylesheet" href="editor.css">
+<script defer src="layout.js"></script><script defer src="build.js"></script><script defer src="docx.js"></script>
+<script defer src="word.js"></script><script defer src="editor.js"></script></head>
+<body>
+<header><b>预览与编辑</b><span class="sep"></span><input id="title" maxlength="150" aria-label="文档标题">
+<button id="word" disabled>导出 Word</button><button class="primary" id="pdf" disabled>保存 PDF</button></header>
+<main><aside>
+<section><h3>排版设置</h3><div id="prefs"></div><label><input type="checkbox" id="numbered">导出页码</label><span id="mode"></span></section>
+<section class="tools"><div><h3>文档内容</h3><button id="undo" disabled>撤销</button><button id="reset" disabled>全部还原</button></div>
+<p>在内容前分页，或从副本移除。原对话保持不变。</p>
+<input id="search" placeholder="搜索标题、正文或图片" aria-label="搜索内容"></section>
+<div id="items"></div><footer id="summary"></footer>
+</aside><article><div class="bar"><b>A4 竖版</b><span id="state" role="status">正在排版…</span><button id="open" disabled>单独打开</button></div>
+<iframe id="view" title="实时 PDF 预览"></iframe></article></main></body></html>

@@ -1,0 +1,44 @@
+{
+  "manifest_version": 3,
+  "name": "ChatGPT 对话导出 · 矢量 PDF",
+  "version": "2.1.0",
+  "description": "编辑导出范围、预览 A4 分页，保存矢量 PDF、Word、Markdown 或长图。",
+  "permissions": [
+    "debugger",
+    "storage",
+    "nativeMessaging"
+  ],
+  "host_permissions": [
+    "https://images.openai.com/*"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*"
+      ],
+      "js": [
+        "citations.js"
+      ],
+      "run_at": "document_end",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*"
+      ],
+      "js": [
+        "katex.js",
+        "layout.js",
+        "export.js"
+      ],
+      "run_at": "document_end"
+    }
+  ],
+  "options_page": "updates.html",
+  "minimum_chrome_version": "116"
+}

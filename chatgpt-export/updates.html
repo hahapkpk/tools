@@ -1,0 +1,12 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<title>版本管理 · ChatGPT 对话导出</title>
+<style>
+*{box-sizing:border-box}body{background:#eff5f5;color:#172f32;font:15px/1.65 "Microsoft YaHei",sans-serif;margin:8vh auto;max-width:710px;padding:16px}main{background:#fff;padding:32px;border-radius:20px;box-shadow:0 10px 40px #113c3610}h1{margin:0 0 20px;font-size:25px}h2{font-size:16px;margin:0 0 6px}section{border-top:1px solid #dae6e5;padding:20px 0}p{margin:8px 0 14px}small,#notes{color:#536c70;white-space:pre-line}button{font:inherit;border:1px solid #b8cecc;border-radius:8px;background:white;color:#13564d;padding:7px 14px;cursor:pointer;margin-right:8px}button:disabled{opacity:.4;cursor:default}.primary{background:#086e60;color:white}#state{padding:12px 16px;background:#e8f6f2;border-radius:9px;color:#075e51}#state.bad{background:#fff3e1;color:#8a4310}#version{float:right;font-size:16px;color:#086e60}dialog{max-width:440px;border:none;padding:26px;border-radius:16px}dialog::backdrop{background:#142d3166}
+</style></head><body><main>
+<h1>版本管理 <span id="version"></span></h1>
+<p id="state" role="status">正在连接本机更新程序…</p>
+<section><h2 id="latest">检查 GitHub 发布版本</h2><p id="notes"></p>
+<button id="check">检查更新</button><button class="primary" id="update" hidden>立即更新</button><button id="skip" hidden>忽略此版本</button></section>
+<section><h2>回滚版本</h2><p id="backup">正在检查本地备份…</p><button id="rollback" disabled>回滚到上一版</button></section>
+<small>打开导出面板时每天自动检查一次，只在确认后切换版本。请先保存并关闭预览页，切换后刷新对话页。若回到 2.0.0，可运行本机更新目录中的 Update.cmd 恢复新版。</small>
+</main><dialog id="confirm"><h2 id="question"></h2><p>将校验目标版本并备份当前文件。扩展会重新加载，请刷新已打开的对话页。</p><button id="cancel">取消</button><button class="primary" id="yes">确认切换</button></dialog><script src="updates.js"></script></body></html>
