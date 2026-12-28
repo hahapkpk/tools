@@ -55,19 +55,45 @@
     return names[0] || ''
   }
 
+  function nodeHash() {
+    var opts = (st.groups && st.groups[st.group]) || []
+    for (var i = 0; i < opts.length; i++) {
+      if (opts[i] && opts[i].name === st.node) return opts[i].lineHash || ''
+    }
+    return ''
+  }
+
+  // 出口 IP 用 $httpClient 的 policy 选项钉在主策略组当前选中的节点上；
+  // 外部订阅节点只能用 identifier（lineHash），不能用名字。
+  function fetchExit(policyId, done) {
+    var opt = { url: 'https://api.ipscope.io/v1/ip/me', timeout: 4 }
+    if (policyId) opt.policy = policyId
+    $httpClient.get(opt, function (err, resp, data) {
+      if (!err && resp && resp.status === 200) { try { st.exit = JSON.parse(data) } catch (e) {} }
+      if (err && policyId) {
+        $httpClient.get({ url: 'https://api.ipscope.io/v1/ip/me', timeout: 4 }, function (e2, r2, d2) {
+          if (!e2 && r2 && r2.status === 200) { try { st.exit = JSON.parse(d2) } catch (e) {} }
+          done()
+        })
+        return
+      }
+      done()
+    })
+  }
+
   // ---- 数据 ----
-  pending = 6
+  pending = 5
 
   apiGet('/v1/outbound', function (d) { if (d && d.mode) st.mode = d.mode; tick() })
 
   apiGet('/v1/policy_groups', function (g) {
     st.groups = g
     var name = pickGroup(g)
-    if (!name) return tick()
+    if (!name) { fetchExit('', tick); return }
     st.group = name
     apiGet('/v1/policy_groups/select?group_name=' + encodeURIComponent(name), function (s) {
       if (s && s.policy) st.node = s.policy
-      tick()
+      fetchExit(nodeHash(), tick)
     })
   })
 
@@ -86,13 +112,6 @@
       m.active = g('surge_active_requests')
       m.uptime = g('surge_uptime_seconds')
       st.metrics = m
-    }
-    tick()
-  })
-
-  $httpClient.get({ url: 'https://api.ipscope.io/v1/ip/me', timeout: 4 }, function (err, resp, data) {
-    if (!err && resp && resp.status === 200) {
-      try { st.exit = JSON.parse(data) } catch (e) {}
     }
     tick()
   })

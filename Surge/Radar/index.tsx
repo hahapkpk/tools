@@ -149,7 +149,7 @@ function Setup() {
     <NavigationStack>
       <ScrollView>
         <VStack alignment="leading" spacing={12} padding={20}>
-          <Text font={14} foregroundStyle="#3688EF">Surge Radar · 1.0.1</Text>
+          <Text font={14} foregroundStyle="#3688EF">Surge Radar · 1.0.2</Text>
           <Text font={26} fontWeight="bold">Surge Radar</Text>
           <Text font={13}>用 Surge HTTP API 做的桌面雷达：当前策略组/节点、延迟、流量、出口 IP、12 平台检测。</Text>
 

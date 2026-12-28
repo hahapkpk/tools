@@ -140,6 +140,15 @@ export async function apiText(c: SurgeConfig, path: string, timeout = 6): Promis
   return await res.text()
 }
 
+/** POST /v1/scripting/evaluate：在 Surge 脚本引擎里跑一段 JS（$httpClient 等 API 可用） */
+export async function evaluateScript(c: SurgeConfig, scriptText: string, timeout = 8): Promise<any> {
+  return api<any>(c, '/v1/scripting/evaluate', {
+    method: 'POST',
+    body: { script_text: scriptText, mock_type: 'generic', timeout },
+    timeout: timeout + 4,
+  })
+}
+
 export const getOutbound = (c: SurgeConfig, timeout = 4) =>
   api<{ mode: OutboundMode }>(c, '/v1/outbound', { timeout })
 

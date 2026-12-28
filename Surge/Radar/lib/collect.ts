@@ -8,6 +8,7 @@ import {
   getGroupTestResults,
   getMetrics,
   getGeoip,
+  evaluateScript,
   cachedLatency,
   baseUrl,
   type SurgeConfig,
@@ -126,12 +127,19 @@ export async function collectBase(
     }
   }
 
+  let nodeHash: string | undefined
+  if (group && node) {
+    const opt = (groups?.[group] || []).find((o) => o && o.name === node)
+    if (opt?.lineHash) nodeHash = opt.lineHash
+  }
+
   const snapshot: Snapshot = {
     at: Date.now(),
     mode: out.value?.mode || '',
     version: metrics?.version || undefined,
     group,
     node,
+    nodeHash,
     latency: cachedLatency(groups || undefined, group, node, benchmarks || undefined, testResults || undefined),
     latencyAt: prev?.node === node ? prev?.latencyAt : undefined,
   }
@@ -241,9 +249,59 @@ function trace(text: string): Record<string, string> {
   return out
 }
 
-/** 经当前网络出口取 IP 与纯净度。顺序：IPScope → ipwho.is → Cloudflare trace + Surge GeoIP */
-export async function fetchExitInfo(cfg: SurgeConfig): Promise<ExitInfo> {
+function exitFromIpscope(d: any, at: number): ExitInfo | null {
+  if (!d || !d.ip) return null
+  return makeExit({
+    ip: String(d.ip),
+    cc: d.geo?.country_code || d.geo?.declared_country_code,
+    city: cleanStr(d.geo?.city),
+    isp: cleanStr(d.network?.organization),
+    asn: d.network?.asn ? 'AS' + d.network.asn : undefined,
+    flags: {
+      is_tor: d.security?.is_tor_exit,
+      is_proxy: d.security?.is_proxy,
+      is_vpn: d.security?.is_vpn,
+      is_datacenter: d.connection?.is_hosting ?? d.security?.is_hosting,
+      is_mobile: d.connection?.is_mobile,
+    },
+    at,
+  })
+}
+
+/**
+ * 让 $httpClient 走「主策略组当前选中的节点」去取 ipscope。
+ * 注意：外部订阅节点不能用名字（policy 只认 identifier / lineHash），所以传 nodeHash。
+ */
+async function exitViaScript(cfg: SurgeConfig, policyId: string): Promise<any | null> {
+  const code =
+    "$httpClient.get({url:'https://api.ipscope.io/v1/ip/me', policy:" +
+    JSON.stringify(policyId) +
+    ", timeout:5}, function(e,r,d){ $done({ok: !e && !!r && r.status === 200, data: String(d || '')}); });"
+  try {
+    const res = await evaluateScript(cfg, code, 8)
+    const out = res && (res as any).result
+    if (!out || !out.ok) return null
+    return JSON.parse(out.data)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 取出口 IP 与纯净度。
+ * 传了 policyId（节点 lineHash）时，先经 Surge 脚本引擎把请求钉在该节点上；
+ * 失败再走普通 fetch：IPScope → ipwho.is → Cloudflare trace + Surge GeoIP
+ */
+export async function fetchExitInfo(cfg: SurgeConfig, policyId?: string): Promise<ExitInfo> {
   const at = Date.now()
+
+  if (policyId) {
+    const d = await exitViaScript(cfg, policyId)
+    if (d) {
+      const e = exitFromIpscope(d, at)
+      if (e) return e
+    }
+  }
 
   // 1) IPScope：免费且有 is_proxy / is_vpn / is_tor_exit / is_hosting / is_mobile
   try {
@@ -253,24 +311,8 @@ export async function fetchExitInfo(cfg: SurgeConfig): Promise<ExitInfo> {
       debugLabel: 'surge radar exit',
     })
     if (res.ok) {
-      const d: any = await res.json()
-      if (d?.ip) {
-        return makeExit({
-          ip: String(d.ip),
-          cc: d.geo?.country_code || d.geo?.declared_country_code,
-          city: cleanStr(d.geo?.city),
-          isp: cleanStr(d.network?.organization),
-          asn: d.network?.asn ? 'AS' + d.network.asn : undefined,
-          flags: {
-            is_tor: d.security?.is_tor_exit,
-            is_proxy: d.security?.is_proxy,
-            is_vpn: d.security?.is_vpn,
-            is_datacenter: d.connection?.is_hosting ?? d.security?.is_hosting,
-            is_mobile: d.connection?.is_mobile,
-          },
-          at,
-        })
-      }
+      const e = exitFromIpscope(await res.json(), at)
+      if (e) return e
     }
   } catch {
     // 换下一个来源

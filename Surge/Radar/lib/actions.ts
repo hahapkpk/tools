@@ -61,7 +61,7 @@ export async function refreshExit(force = false, maxAge = 30 * 60_000): Promise<
   const prev = loadExit()
   if (!force && prev?.at && Date.now() - prev.at < maxAge && prev.ip) return prev
   try {
-    const info = await fetchExitInfo(cfg)
+    const info = await fetchExitInfo(cfg, loadSnapshot()?.nodeHash)
     saveExit(info)
     return info
   } catch {

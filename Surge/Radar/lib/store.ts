@@ -69,6 +69,7 @@ export type Snapshot = {
   version?: string
   group?: string
   node?: string
+  nodeHash?: string
   latency?: number | null
   latencyAt?: number
   ifaceIn?: number
