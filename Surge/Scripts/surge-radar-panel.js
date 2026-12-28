@@ -175,46 +175,68 @@
   }
 
   // ---- 文本 ----
+  function shortBytes(n) {
+    if (n === null || n === undefined || !isFinite(n) || n < 0) return '—'
+    if (n >= 1099511627776) return (n / 1099511627776).toFixed(1) + 'T'
+    if (n >= 1073741824) { var g = n / 1073741824; return (g >= 100 ? g.toFixed(0) : g.toFixed(1)) + 'G' }
+    if (n >= 1048576) return (n / 1048576).toFixed(0) + 'M'
+    if (n >= 1024) return (n / 1024).toFixed(0) + 'K'
+    return Math.round(n) + 'B'
+  }
+  function shortNode(name) {
+    var s = String(name || '').replace(/\s*ˣ.*$/, '').trim()
+    return s || '—'
+  }
+  function shortName(name) {
+    var s = String(name || '')
+    if (s === 'DIRECT') return '直连'
+    if (s === 'Tailscalenet') return 'Tailscale'
+    return s.length > 10 ? s.slice(0, 10) : s
+  }
+
   function render() {
     var now = new Date()
-    var lines = []
     var MODE = { rule: '自动分流', proxy: '全局代理', direct: '全局直连' }
-    var head = pad(now.getHours()) + ':' + pad(now.getMinutes()) + ' · ' + (MODE[st.mode] || st.mode || '未读到模式')
-    if (st.group) head += ' · ' + st.group + ' → ' + (st.node || '—')
+    var title = 'Surge Radar · ' + pad(now.getHours()) + ':' + pad(now.getMinutes())
+    var lines = []
+
+    if (!st.groups && !st.traffic && !st.metrics) {
+      return {
+        title: title,
+        content: '读不到 Surge HTTP API（127.0.0.1:6171）\n检查 http-api 是否开启、X-Key 是否一致',
+        style: 'error'
+      }
+    }
+
+    var head = MODE[st.mode] || st.mode || '—'
+    if (st.group) head += ' · ' + st.group + ' → ' + shortNode(st.node)
     lines.push(head)
 
     var lat = latency()
-    if (lat !== null) lines.push('节点延迟 ' + lat + ' ms')
-
-    var tr = traffic()
     var mt = st.metrics || {}
     var bits = []
-    if (tr) bits.push('↓ ' + fmtBytes(tr.inB) + '  ↑ ' + fmtBytes(tr.outB))
-    if (mt.active !== null && mt.active !== undefined) bits.push('活跃 ' + mt.active)
-    if (mt.mem !== null && mt.mem !== undefined) bits.push('内存 ' + fmtBytes(mt.mem))
+    if (lat !== null) bits.push('⚡' + lat + 'ms')
+    if (mt.active !== null && mt.active !== undefined) bits.push('活跃' + mt.active)
+    if (mt.mem !== null && mt.mem !== undefined) bits.push('内存' + shortBytes(mt.mem))
     if (bits.length) lines.push(bits.join(' · '))
 
+    var tr = traffic()
+    var bits2 = []
+    if (tr) bits2.push('↓' + shortBytes(tr.inB) + ' ↑' + shortBytes(tr.outB))
     if (st.exit && st.exit.ip) {
       var cc = st.exit.geo && (st.exit.geo.country_code || st.exit.geo.declared_country_code)
-      var org = (st.exit.network && st.exit.network.organization) || ''
       var r = exitRisk(st.exit)
-      var ex = '出口 ' + st.exit.ip
-      if (cc) ex += ' · ' + ccFlag(cc) + (CC[cc] || cc)
-      if (org) ex += ' · ' + org
-      if (r) ex += ' · ' + r.risk + ' ' + r.score
-      lines.push(ex)
+      var ex = (cc ? ccFlag(cc) + ' ' : '') + st.exit.ip
+      if (r) ex += ' ' + r.risk + r.score
+      bits2.push(ex)
     }
+    if (bits2.length) lines.push(bits2.join(' · '))
 
     if (tr && tr.top.length) {
-      var parts = tr.top.slice(0, 3).map(function (x) { return (x.name === 'DIRECT' ? '直连' : x.name) + ' ' + fmtBytes(x.bytes) })
-      lines.push('节点流量 ' + parts.join(' · '))
+      var parts = tr.top.slice(0, 3).map(function (x) { return shortName(x.name) + ' ' + shortBytes(x.bytes) })
+      lines.push('流量 ' + parts.join('｜'))
     }
 
-    if (!st.groups && !st.traffic && !st.metrics) {
-      lines.push('读不到 Surge HTTP API（127.0.0.1:6171）')
-      lines.push('检查 http-api 是否开启、X-Key 是否一致')
-      return { title: 'Surge Radar', content: lines.join('\n'), style: 'error' }
-    }
-    return { title: 'Surge Radar', content: lines.join('\n'), style: 'info' }
+    return { title: title, content: lines.join('\n'), icon: 'waveform.path.ecg', 'icon-color': '#166CC0' }
   }
 })()
