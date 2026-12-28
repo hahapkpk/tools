@@ -1,7 +1,7 @@
 // Surge Radar · 设置页（在 Scripting App 内运行）
 import {
   Navigation, NavigationStack, ScrollView, VStack, HStack, Text, Button,
-  TextField, SecureField, RoundedRectangle, Image, Path, Script, Widget, Dialog, useState,
+  TextField, SecureField, RoundedRectangle, Image, Path, Script, Widget, useState,
 } from 'scripting'
 import {
   verifyAndSave, refreshBase, refreshExit, runSpeedTest, currentConfig,
@@ -149,7 +149,7 @@ function Setup() {
     <NavigationStack>
       <ScrollView>
         <VStack alignment="leading" spacing={12} padding={20}>
-          <Text font={14} foregroundStyle="#3688EF">Surge Radar · 1.0.2</Text>
+          <Text font={14} foregroundStyle="#3688EF">Surge Radar · 1.0.3</Text>
           <Text font={26} fontWeight="bold">Surge Radar</Text>
           <Text font={13}>用 Surge HTTP API 做的桌面雷达：当前策略组/节点、延迟、流量、出口 IP、12 平台检测。</Text>
 
@@ -220,7 +220,10 @@ async function main() {
   try {
     await Navigation.present({ element: <Setup />, modalPresentationStyle: 'fullScreen' })
   } catch {
-    try { await Dialog.alert({ title: 'Surge Radar', message: '设置页面启动失败，请在 Scripting 内运行此脚本。' }) } catch { /* ignore */ }
+    try {
+      const D: any = (globalThis as any).Dialog
+      if (D && typeof D.alert === 'function') await D.alert({ title: 'Surge Radar', message: '设置页面启动失败，请在 Scripting 内运行此脚本。' })
+    } catch { /* ignore */ }
   }
   Script.exit()
 }

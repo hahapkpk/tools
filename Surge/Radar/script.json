@@ -1,6 +1,6 @@
 {
   "name": "Surge Radar",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "icon": "waveform.path.ecg",
   "color": "#1F6FD6",
   "description": "Surge 版雷达小组件：主策略组与节点延迟、流量、出口 IP 与纯净度、12 平台检测（参考 LoonRadar）。",

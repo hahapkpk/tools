@@ -1,6 +1,11 @@
 // 配置与缓存：Key 放 Keychain，其余放 Storage（Scripting 按脚本隔离）
-import { Keychain, Storage } from 'scripting'
+// 注意：Storage / Keychain 是 Scripting 运行时的全局对象，不从 'scripting' 导入
+import * as S from 'scripting'
 import { DEFAULT_HOST, DEFAULT_PORT } from './surge'
+
+const G: any = globalThis as any
+const Storage: any = G.Storage ?? (S as any).Storage
+const Keychain: any = G.Keychain ?? (S as any).Keychain
 
 const KEY_SLOT = 'surge.radar.key.v1'
 const SETTINGS_KEY = 'surge.radar.settings.v1'
