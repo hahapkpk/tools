@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ChatGPT 对话导出 · PDF / Markdown / PNG
 // @namespace    https://github.com/hahapkpk/tools
-// @version      1.3.0
+// @version      1.4.0
 // @updateURL    https://raw.githubusercontent.com/hahapkpk/tools/main/chatgpt-conversation-export.user.js
 // @downloadURL  https://raw.githubusercontent.com/hahapkpk/tools/main/chatgpt-conversation-export.user.js
 // @description  在本机整理已加载的对话，支持逐条选择、滚动收集、长图和分页 PDF。
@@ -691,10 +691,111 @@
     return {data:await result,filter:'FlateDecode'};
   }
 
+  // Measure the same DOM used by the raster painter. A CID records a Unicode
+  // scalar and its advance, so selection follows proportional and CJK text.
+  function pdfLayer(paper) {
+    const doc=paper.ownerDocument, range=doc.createRange();
+    const walk=doc.createTreeWalker(paper,NodeFilter.SHOW_TEXT);
+    const runs=[], links=[], glyphs=new Map(), widths=[], mappings=[];
+    const hex=n=>n.toString(16).padStart(4,'0');
+    const unicode=s=>s.split('').map(c=>hex(c.charCodeAt(0))).join('');
+    while (walk.nextNode()) {
+      const node=walk.currentNode, text=node.data;
+      if (!text.length) continue;
+      const pre=doc.defaultView.getComputedStyle(node.parentElement).whiteSpace.startsWith('pre');
+      let run=null;
+      for (let j=0;j<text.length;) {
+        const start=j;
+        let ch=String.fromCodePoint(text.codePointAt(j));
+        j+=ch.length;
+        if (!pre && /[ \t\r\n]/.test(ch)) {
+          while (j<text.length && /[ \t\r\n]/.test(text[j])) j++;
+          ch=' ';
+        }
+        if (ch==='\r' || ch==='\n') { run=null; continue; }
+        range.setStart(node,start); range.setEnd(node,j);
+        const r=range.getBoundingClientRect();
+        if (!r.height || !r.width) continue;
+        if (ch==='\t') ch=' ';
+        const w=Math.max(1,Math.round(1000*r.width/r.height));
+        const key=ch+':'+w;
+        if (!glyphs.has(key)) {
+          const id=glyphs.size+1;
+          if (id>65535) throw Error('字符种类过多，请分段导出。');
+          glyphs.set(key,hex(id));
+          widths.push(w);
+          mappings.push('<'+hex(id)+'> <'+unicode(ch)+'>');
+        }
+        if (!run || run.top!==r.top || run.height!==r.height || Math.abs(run.right-r.left)>.25) {
+          run={top:r.top,height:r.height,x:r.left,code:''};
+          runs.push(run);
+        }
+        run.code+=glyphs.get(key);
+        run.right=r.right;
+      }
+    }
+    for (const a of all(paper,'a[href]')) {
+      const url=link(a.getAttribute('href'));
+      if (!url) continue;
+      const uri=Array.from(bytes(url),b=>b.toString(16).padStart(2,'0')).join('');
+      const range=doc.createRange();
+      range.selectNodeContents(a);
+      const rects=Array.from(range.getClientRects());
+      for (const r of rects.length ? rects : a.getClientRects()) {
+        if (!r.width || !r.height) continue;
+        const last=links.at(-1);
+        if (last?.uri===uri && Math.abs(last.top-r.top)<2 && r.left<=last.right+1 && r.right>=last.left-1) {
+          last.left=Math.min(last.left,r.left); last.right=Math.max(last.right,r.right);
+          last.bottom=Math.max(last.bottom,r.bottom);
+        } else links.push({uri,left:r.left,right:r.right,top:r.top,bottom:r.bottom});
+      }
+    }
+    function writeFont(obj,id) {
+      const map=['/CIDInit /ProcSet findresource begin 12 dict begin begincmap',
+        '/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def',
+        '/CMapName /ExportUnicode def /CMapType 2 def',
+        '1 begincodespacerange <0000> <FFFF> endcodespacerange'];
+      for (let i=0;i<mappings.length;i+=100) {
+        const block=mappings.slice(i,i+100);
+        map.push(block.length+' beginbfchar',...block,'endbfchar');
+      }
+      map.push('endcmap CMapName currentdict /CMap defineresource pop end end');
+      const data=bytes(map.join('\n'));
+      obj(id,'<< /Type /Font /Subtype /Type0 /BaseFont /ExportText /Encoding /Identity-H /DescendantFonts ['+(id+1)+' 0 R] /ToUnicode '+(id+3)+' 0 R >>');
+      obj(id+1,'<< /Type /Font /Subtype /CIDFontType2 /BaseFont /ExportText /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor '+(id+2)+' 0 R /CIDToGIDMap /Identity /DW 1000 '+(widths.length?'/W [1 ['+widths.join(' ')+']]':'')+' >>');
+      obj(id+2,'<< /Type /FontDescriptor /FontName /ExportText /Flags 4 /FontBBox [0 -200 2000 800] /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 >>');
+      obj(id+3,'<< /Length '+data.length+' >>',data);
+    }
+    function page(y,h,header,left,top,scale,annotate) {
+      const commands=['q BT 3 Tr'];
+      const x=v=>(left+v*scale).toFixed(3);
+      function band(start,height,offset) {
+        const inside=v=>v>=start && v<start+height;
+        const py=v=>(top-(offset+v-start)*scale).toFixed(3);
+        for (const r of runs) {
+          if (!inside(r.top+r.height/2)) continue;
+          commands.push('/FT '+(r.height*scale).toFixed(3)+' Tf 1 0 0 1 '+x(r.x)+' '+py(r.top+r.height*.8)+' Tm <'+r.code+'> Tj');
+        }
+        for (const r of links) {
+          if (!inside((r.top+r.bottom)/2)) continue;
+          const rect=[x(r.left),py(r.bottom),x(r.right),py(r.top)].join(' ');
+          annotate('<< /Type /Annot /Subtype /Link /Rect ['+rect+'] /Border [0 0 0] /A << /S /URI /URI <'+r.uri+'> >> >>');
+        }
+      }
+      if (header?.height) band(header.start,header.height,0);
+      band(y,h,header?.height||0);
+      commands.push('ET Q');
+      return commands.join('\n');
+    }
+    return {writeFont,page};
+  }
+
   async function pdf(paper,progress,numbered=true) {
     const pageWidth=595.28,pageHeight=841.89,scale=72/96, left=(pageWidth-paper.offsetWidth*scale)/2;
     const cuts=pages(paper,pageLimit);
     const draw=painter(paper,3);
+    const layer=pdfLayer(paper), fontId=4+cuts.length*3;
+    let nextId=fontId+4;
     const parts=[], offsets=[0];
     let pos=0;
     const push=b=>{ if(typeof b==='string') b=bytes(b); parts.push(b); pos+=b.size??b.length; };
@@ -708,6 +809,7 @@
     obj(1,'<< /Type /Catalog /Pages 2 0 R >>');
     obj(2,'<< /Type /Pages /Count '+cuts.length+' /Kids ['+cuts.map((_,i)=>(i*3+4)+' 0 R').join(' ')+'] >>');
     obj(3,'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+    layer.writeFont(obj,fontId);
     for (const [i,[y,h,header]] of cuts.entries()) {
       progress(i,cuts.length);
       let c=await draw(y,h);
@@ -721,10 +823,15 @@
       }
       const {data,filter}=await encodePage(c);
       const id=i*3+4, ht=(c.height/3*scale).toFixed(3);
-      obj(id,'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+pageWidth+' '+pageHeight+'] /Resources << /XObject << /Im '+(id+1)+' 0 R >> /Font << /F1 3 0 R >> >> /Contents '+(id+2)+' 0 R >>');
+      const annotations=[];
+      const textLayer=layer.page(y,h,header,left,pageHeight-42.5,scale,value=>{
+        annotations.push(nextId+' 0 R');
+        obj(nextId++,value);
+      });
+      obj(id,'<< /Type /Page /Annots ['+annotations.join(' ')+'] /Parent 2 0 R /MediaBox [0 0 '+pageWidth+' '+pageHeight+'] /Resources << /XObject << /Im '+(id+1)+' 0 R >> /Font << /F1 3 0 R /FT '+fontId+' 0 R >> >> /Contents '+(id+2)+' 0 R >>');
       obj(id+1,'<< /Type /XObject /Subtype /Image /Width '+c.width+' /Height '+c.height+' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /'+filter+' /Length '+data.size+' >>',data);
       c.width=1;
-      const stream=bytes('q '+(paper.offsetWidth*scale)+' 0 0 '+ht+' '+left+' '+(pageHeight-42.5-Number(ht)).toFixed(3)+' cm /Im Do Q'+(numbered ? '\nBT /F1 9 Tf 0.36 0.43 0.46 rg 495 18 Td ('+(i+1)+' / '+cuts.length+') Tj ET' : ''));
+      const stream=bytes('q '+(paper.offsetWidth*scale)+' 0 0 '+ht+' '+left+' '+(pageHeight-42.5-Number(ht)).toFixed(3)+' cm /Im Do Q\n'+textLayer+(numbered ? '\nBT /F1 9 Tf 0.36 0.43 0.46 rg 495 18 Td ('+(i+1)+' / '+cuts.length+') Tj ET' : ''));
       obj(id+2,'<< /Length '+stream.length+' >>',stream);
     }
     const start=pos;
@@ -776,7 +883,7 @@
 
   const host=el('div');
   host.id='gpt-export-local';
-  host.dataset.exportVersion='1.3.0';
+  host.dataset.exportVersion='1.4.0';
   const hostCSS='all:initial!important;display:block!important;position:fixed!important;right:16px!important;bottom:clamp(88px,16vh,188px)!important;z-index:2147483600!important;color-scheme:light!important';
   // Some page initializers hide extra body children. Restore only our own host.
   function ensureMounted() {
@@ -929,7 +1036,7 @@
   }
   actions.append(button('全选',()=>choose(()=>true)),button('清空',()=>choose(()=>false)),button('仅回答',()=>choose(m=>m.role==='assistant')),button('滚动收集',()=>run(async()=>{const data=await scan();guard();setList(data);})));
   for (const [label,type] of [['PDF','pdf'],['Markdown','md'],['PNG 长图','png']]) formats.append(button(label,()=>run(()=>save(type))));
-  panel.append(head,nameInput,actions,choices,identity,pageOption,status,formats,button('打印 / 另存为可复制文字的 PDF',()=>run(()=>save('print')),'print'),el('div','长对话可先滚动收集，再核对首尾。文档模式会按顺序合并所选正文，取消勾选可保留对话样式。高清 PDF 为图片版，超长 PNG 会分段打包。','note'));
+  panel.append(head,nameInput,actions,choices,identity,pageOption,status,formats,button('打印 / 另存为 PDF',()=>run(()=>save('print')),'print'),el('div','长对话可先滚动收集，再核对首尾。文档模式会按顺序合并所选正文，取消勾选可保留对话样式。PDF 支持复制正文和点击链接，超长 PNG 会分段打包。','note'));
   root.append(launch,panel); ensureMounted();
   document.addEventListener('keydown',e=>{
     if(e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code==='KeyE' && !e.repeat) {
