@@ -6,8 +6,11 @@
 
 ## 安装
 
-1. 在 Phone 上打开一键导入链接（或把 `SurgeRadar.scripting` 下载到手机，用 Scripting 打开导入）：
-   `https://www.scripting.fun/import_scripts/?urls=["https://raw.githubusercontent.com/hahapkpk/tools/main/Surge/Radar/SurgeRadar.scripting"]`
+1. 在 iPhone 上用 Safari 打开一键导入链接（或把 `SurgeRadar.scripting` 下载到手机，用 Scripting 打开导入）：
+
+   https://www.scripting.fun/import_scripts/?urls=%5B%22https%3A%2F%2Fraw.githubusercontent.com%2Fhahapkpk%2Ftools%2Fmain%2FSurge%2FRadar%2FSurgeRadar.scripting%22%5D
+
+   仓库目录：https://github.com/hahapkpk/tools/tree/main/Surge/Radar
 2. 在 Surge 里打开 HTTP API：
 
    ```ini
