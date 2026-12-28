@@ -1,7 +1,9 @@
 // ==UserScript==
 // @name         ChatGPT 对话导出 · PDF / Markdown / PNG
 // @namespace    https://github.com/hahapkpk/tools
-// @version      1.1.1
+// @version      1.2.0
+// @updateURL    https://raw.githubusercontent.com/hahapkpk/tools/main/chatgpt-conversation-export.user.js
+// @downloadURL  https://raw.githubusercontent.com/hahapkpk/tools/main/chatgpt-conversation-export.user.js
 // @description  在本机整理已加载的对话，支持逐条选择、滚动收集、长图和分页 PDF。
 // @match        https://chatgpt.com/*
 // @match        https://chat.openai.com/*
@@ -311,19 +313,36 @@
     const out = [];
     for (const m of items) {
       const body = m.body.cloneNode(true);
+      if (!markdownOnly) {
+        for (const group of all(body,'div')) {
+          const cards = [...group.children];
+          if (cards.length >= 2 && cards.length <= 4 &&
+              cards.every(card => card.matches('div') && card.querySelectorAll('img').length === 1 &&
+                card.querySelector('p') && !card.querySelector('table,pre') && card.textContent.length < 180))
+            group.classList.add('products');
+        }
+      }
       const originals = all(m.body,'img');
       let i = 0;
       for (const img of all(body,'img')) {
         const source = media.get(originals[i++]);
         try { img.src = await snapshot(source,img,markdownOnly); }
-        catch { missing++; img.replaceWith(el('span','〔'+img.alt+' · 图片未能嵌入〕','fallback')); }
+        catch {
+          missing++;
+          const card=img.parentElement?.parentElement?.parentElement;
+          if (!markdownOnly && (img.closest('.products') ||
+              (card?.matches('div') && card.children.length===2 && card.lastElementChild.matches('div') &&
+              !card.lastElementChild.contains(img) && card.lastElementChild.querySelector('p strong') &&
+              card.textContent.length<200))) img.remove();
+          else img.replaceWith(el('span',markdownOnly ? '〔'+img.alt+' · 图片未能嵌入〕' : '〔图片未嵌入〕','fallback'));
+        }
       }
       out.push({role:m.role,body});
     }
     return {out,missing};
   }
 
-  const W = 808;
+  const W = 808, pageLimit = 1006;
   const sheetCSS = `
     *{box-sizing:border-box}
     html,body{padding:0;margin:0;background:white;color-scheme:light}
@@ -356,16 +375,42 @@
     img{display:block;max-width:100%;max-height:820px;object-fit:contain;margin:12px auto}
     img.diagram{width:100%;height:auto}
     .fallback{color:#865811;font-size:14px}hr{border:0;border-top:1px solid #d8e3e3}
-    @page{size:A4;margin:15mm}
-    @media print{.paper{width:100%;padding:0;font-size:15px}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}img{max-height:230mm}}
+    .paper{font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",Arial,"Segoe UI Emoji",sans-serif;font-kerning:none}
+    .a4{width:680px;padding:0;font-size:15px;line-height:25px;display:flow-root}
+    .title{letter-spacing:normal}
+    .a4 h1,.a4 h2{line-height:33px}
+    .a4 h3,.a4 h4,.a4 h5,.a4 h6{line-height:29px}
+    .pair{display:flex;justify-content:space-between;gap:12px;align-items:center;border-bottom:1px solid #e3eded;break-inside:avoid}
+    .pair>p{margin:5px 0}
+    .products{display:flex;gap:8px;break-inside:avoid;margin:10px 0}
+    .products>div{flex:1 1 0;min-width:0;background:#f2f7f7;padding:9px;font-size:14px}
+    .products p{margin:2px 0}
+    .products img{height:100px;margin:0 auto 6px}
+    .a4 p{margin-block:8px}
+    .a4 .products p{margin:2px 0}
+    .a4 .pair p{margin:5px 0}
+    .a4 :is(td,th)>p{margin:0}
+    .a4 table{font-size:14px;line-height:1.5;margin:10px 0}
+    .a4 th,.a4 td{padding:5px 8px}
+    .a4 table.wide{font-size:13px}
+    .a4 .wide :is(th,td){padding:5px}
+    thead{display:table-header-group;break-inside:avoid;break-after:avoid}
+    .keep{break-inside:avoid}
+    .lead,caption,.kicker{break-after:avoid}
+    p,li{orphans:2;widows:2}
+    @page{size:A4 portrait;margin:15mm}
+    @media print{.paper{width:680px;padding:0;font-size:15px}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}img{max-height:230mm}}
   `;
-  async function sheet(items,name,docMode) {
+  async function sheet(items,name,docMode,a4=true) {
     const frame = el('iframe');
     frame.setAttribute('aria-hidden','true');
     frame.style.cssText='position:fixed;top:0;left:-12000px;width:808px;height:900px;border:0;pointer-events:none';
     document.body.append(frame);
     try {
       const doc = frame.contentDocument;
+      doc.documentElement.lang='zh-CN';
+      doc.head.append(el('meta'));
+      doc.head.lastChild.setAttribute('charset','utf-8');
       doc.title = name;
       doc.head.append(el('style',sheetCSS));
       const paper = el('div',null,docMode ? 'paper document' : 'paper');
@@ -382,10 +427,35 @@
         section.append(label,m.body);
         paper.append(section);
       });
+      if (a4) paper.classList.add('a4');
+      for (const table of all(paper,'table')) {
+        if (!table.tHead && table.rows[0]?.matches(':has(th):not(:has(td))'))
+          table.createTHead().append(table.rows[0]);
+        if (table.rows[0]?.cells.length >= 6) table.classList.add('wide');
+        let node=table;
+        while (!node.previousElementSibling && node.parentElement && node.parentElement!==paper)
+          node=node.parentElement;
+        const lead=node.previousElementSibling;
+        if (lead?.matches('p') && lead.textContent.length<=65) lead.classList.add('lead');
+      }
+      for (const box of all(paper,'div')) {
+        if (box.children.length<=4 && box.textContent.length<240 && !box.querySelector('table,pre') &&
+            (box.matches(':has(>p:first-child strong):has(>p+p)') ||
+             box.matches(':has(>p:first-child):has(>div img):has(>p:last-child)')))
+          box.classList.add('keep');
+        if (box.children.length!==2 || !box.matches(':has(>p:first-child):has(>p:last-child strong)') ||
+            box.textContent.length>46 || box.querySelector('img,br') ||
+            [...box.childNodes].some(n=>n.nodeType===3 && n.textContent.trim())) continue;
+        if (/\d/.test(box.lastElementChild.textContent) && box.firstElementChild.textContent.length<22)
+          box.classList.add('pair');
+      }
       doc.body.append(paper);
       await Promise.all(all(paper,'img').map(img=>img.decode()));
       await doc.fonts.ready;
-      if (paper.offsetWidth!==W || !paper.offsetHeight) throw Error('排版失败，请刷新页面后重试。');
+      if (a4) for (const table of all(paper,'table')) {
+        if (table.offsetHeight < pageLimit*.62) table.classList.add('keep');
+      }
+      if (paper.offsetWidth!==(a4?680:W) || !paper.offsetHeight) throw Error('排版失败，请刷新页面后重试。');
       return {frame,paper};
     } catch(e) { frame.remove(); throw e; }
   }
@@ -402,49 +472,86 @@
       range.selectNodeContents(walk.currentNode);
       for (const r of range.getClientRects()) add(r);
     }
-    for (const e of all(paper,'img,tr,.speaker,.title,h1,h2,h3,h4,h5,h6,pre,blockquote,.user .body')) {
-      const r = e.getBoundingClientRect();
-      if (r.height < limit*(e.matches("img") ? .94 : .65)) add({top:r.top,bottom:r.bottom+(e.matches('.speaker,h1,h2,h3,h4,h5,h6')?40:0),height:r.height});
-    }
-    boxes.sort((a,b)=>a[0]-b[0]);
-    const bands = [];
-    for (const box of boxes) {
-      const last = bands.at(-1);
-      if (last && box[0] < last[1] && Math.max(last[1],box[1])-last[0] < limit*.94) last[1]=Math.max(last[1],box[1]);
-      else bands.push(box);
-    }
-    const cuts = [];
-    let y=0;
-    while(y<total) {
-      let end = Math.min(total,y+limit);
-      if (end < total) {
-        for(let i=bands.length-1;i>=0;i--) {
-          const [a,b] = bands[i];
-          if (a < end && b > end && a > y+40) end=a;
-        }
-        if (total-end < 44 && !boxes.some(([a,b])=>b>end)) end=total;
+    const groups=[], headers=[];
+    for (const e of all(paper,'img,tr,.speaker,.title,h1,h2,h3,h4,h5,h6,pre,blockquote,.user .body,.products,.lead,.kicker,.pair,div.keep')) {
+      const r=e.getBoundingClientRect();
+      if (e.matches('tr,img') && r.height < limit*.95) {
+        boxes.push([Math.floor(r.top),Math.floor(r.bottom)]);
+      } else if (r.height < limit*.65) {
+        const extra=e.matches('.speaker,.title,h1,h2,h3,h4,h5,h6,.lead,.kicker') ? 48 : 0;
+        groups.push([Math.floor(r.top),Math.ceil(r.bottom)+extra]);
       }
-      cuts.push([y,end-y]); y=end;
+    }
+    for (const table of all(paper,'table')) {
+      const r=table.getBoundingClientRect(), head=table.tHead;
+      const rows=[...table.rows].filter(row=>row.parentElement!==head);
+      const first=rows[Math.min(1,rows.length-1)]?.getBoundingClientRect();
+      const top=Math.floor(r.top);
+      if (r.height < limit*.62) groups.push([top,Math.ceil(r.bottom)]);
+      else if (first && first.bottom-r.top < limit*.85) groups.push([top,Math.ceil(first.bottom)]);
+      if (head && rows.length && head.offsetHeight<limit*.25 && !table.closest('td,th')) {
+        const start=Math.floor(head.getBoundingClientRect().top);
+        headers.push({start,height:Math.floor(head.getBoundingClientRect().bottom)-start,
+          end:Math.floor(r.bottom),rows:new Set(rows.map(row=>Math.floor(row.getBoundingClientRect().top)))});
+      }
+    }
+    // Prefer semantic groups, but never let an oversized group force a cut through a line.
+    // Avoid a nearly empty final page by moving the closing paragraph or section with it.
+    const cuts=[];
+    let y=0;
+    while (y<total) {
+      const header=limit===pageLimit && headers.find(h=>h.rows.has(y) && y<h.end);
+      let max=Math.min(total,y+limit-(header?.height||0));
+      if (limit===pageLimit && total>max && total-max<125 && !header &&
+          !all(paper,'table').some(t=>t.getBoundingClientRect().bottom>max-150))
+        max=total-160;
+      let end=max;
+      if (end<total) {
+        for (const bands of [[...groups,...boxes],boxes]) {
+          end=max;
+          let prev;
+          do {
+            prev=end;
+            for (const [a,b] of bands) if (a<end && b>end) end=a;
+          } while (prev!==end && end>y);
+          if (end>y) break;
+        }
+        if (end<=y) end=max;
+        if (total-end<40 && !boxes.some(([,b])=>b>end)) {
+          cuts.push([y,end-y,header]); break;
+        }
+      }
+      cuts.push([y,end-y,header]); y=end;
     }
     return cuts;
   }
   function painter(paper, factor=2) {
     // Lay out images once. Draw them at the output scale, outside foreignObject,
     // so large diagrams stay sharp and are not re-encoded on every page.
-    const copy=paper.cloneNode(true), originals=all(paper,'img');
+    const width=paper.offsetWidth, copy=paper.cloneNode(true), originals=all(paper,'img');
     const figures=all(copy,'img').map((node,i)=>{
       const src=originals[i], rect=src.getBoundingClientRect();
       const placeholder=el('div');
-      placeholder.style.cssText='margin:12px auto;width:'+rect.width+'px;height:'+rect.height+'px';
+      placeholder.style.cssText='visibility:hidden;width:'+rect.width+'px;height:'+rect.height+'px';
+      placeholder.style.margin=paper.ownerDocument.defaultView.getComputedStyle(src).margin;
       node.replaceWith(placeholder);
       return {src,rect};
     });
+    // The SVG image and the measuring iframe have separate font/layout contexts.
+    // Prevent cumulative vertical drift across block boundaries at high raster scales.
+    const selector='p,h1,h2,h3,h4,h5,h6,tr,pre,li,.title,.speaker,.pair';
+    const measured=all(paper,selector);
+    all(copy,selector).forEach((node,i)=>{
+      const src=measured[i], rect=src.getBoundingClientRect();
+      if (rect.height && src.getClientRects().length===1 && !src.closest('td,th'))
+        node.style.height=rect.height+'px';
+    });
     const xml=serialize(copy);
     return async (y,h) => {
-      const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="'+W*factor+'" height="'+h*factor+'" viewBox="0 0 '+W+' '+h+'"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml" style="transform:translateY(-'+y+'px)"><style>'+sheetCSS+'</style>'+xml+'</div></foreignObject></svg>';
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="'+width*factor+'" height="'+h*factor+'" viewBox="0 0 '+width+' '+h+'"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml" lang="zh-CN" style="transform:translateY(-'+y+'px)"><style>'+sheetCSS+'</style>'+xml+'</div></foreignObject></svg>';
       const img = await decode(svgUrl(svg));
       const c = el('canvas');
-      c.width=W*factor; c.height=h*factor;
+      c.width=width*factor; c.height=h*factor;
       const ctx=c.getContext('2d');
       ctx.fillStyle='white'; ctx.fillRect(0,0,c.width,c.height);
       ctx.drawImage(img,0,0);
@@ -487,8 +594,8 @@
   }
 
   async function pdf(paper,progress) {
-    const pageWidth=595.28,pageHeight=841.89,scale=(pageWidth-36)/W;
-    const cuts=pages(paper,Math.floor((pageHeight-64)/scale));
+    const pageWidth=595.28,pageHeight=841.89,scale=72/96, left=(pageWidth-paper.offsetWidth*scale)/2;
+    const cuts=pages(paper,pageLimit);
     const draw=painter(paper,3);
     const parts=[], offsets=[0];
     let pos=0;
@@ -503,14 +610,23 @@
     obj(1,'<< /Type /Catalog /Pages 2 0 R >>');
     obj(2,'<< /Type /Pages /Count '+cuts.length+' /Kids ['+cuts.map((_,i)=>(i*3+4)+' 0 R').join(' ')+'] >>');
     obj(3,'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
-    for (const [i,[y,h]] of cuts.entries()) {
+    for (const [i,[y,h,header]] of cuts.entries()) {
       progress(i,cuts.length);
-      const c=await draw(y,h), {data,filter}=await encodePage(c);
-      const id=i*3+4, ht=(h*scale).toFixed(3);
+      let c=await draw(y,h);
+      if (header?.height) {
+        const top=await draw(header.start,header.height);
+        const joined=el('canvas');
+        joined.width=c.width; joined.height=c.height+top.height;
+        const ctx=joined.getContext('2d');
+        ctx.drawImage(top,0,0); ctx.drawImage(c,0,top.height);
+        c.width=top.width=1; c=joined;
+      }
+      const {data,filter}=await encodePage(c);
+      const id=i*3+4, ht=(c.height/3*scale).toFixed(3);
       obj(id,'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+pageWidth+' '+pageHeight+'] /Resources << /XObject << /Im '+(id+1)+' 0 R >> /Font << /F1 3 0 R >> >> /Contents '+(id+2)+' 0 R >>');
       obj(id+1,'<< /Type /XObject /Subtype /Image /Width '+c.width+' /Height '+c.height+' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /'+filter+' /Length '+data.size+' >>',data);
       c.width=1;
-      const stream=bytes('q '+(pageWidth-36)+' 0 0 '+ht+' 18 '+(pageHeight-24-Number(ht)).toFixed(3)+' cm /Im Do Q\nBT /F1 9 Tf 0.36 0.43 0.46 rg 495 18 Td ('+(i+1)+' / '+cuts.length+') Tj ET');
+      const stream=bytes('q '+(paper.offsetWidth*scale)+' 0 0 '+ht+' '+left+' '+(pageHeight-42.5-Number(ht)).toFixed(3)+' cm /Im Do Q\nBT /F1 9 Tf 0.36 0.43 0.46 rg 495 18 Td ('+(i+1)+' / '+cuts.length+') Tj ET');
       obj(id+2,'<< /Length '+stream.length+' >>',stream);
     }
     const start=pos;
@@ -562,7 +678,7 @@
 
   const host=el('div');
   host.id='gpt-export-local';
-  host.dataset.exportVersion='1.1.1';
+  host.dataset.exportVersion='1.2.0';
   const hostCSS='all:initial!important;display:block!important;position:fixed!important;right:16px!important;bottom:clamp(88px,16vh,188px)!important;z-index:2147483600!important;color-scheme:light!important';
   // Some page initializers hide extra body children. Restore only our own host.
   function ensureMounted() {
@@ -681,12 +797,12 @@
     if(!chosen.length) return;
     status.textContent='正在整理 '+chosen.length+' 条消息…';
     const {out,missing}=await prepare(chosen,type==='md');
-    const warn=missing ? ' · '+missing+' 张图片无法嵌入，已标注' : '';
+    const warn=missing ? ' · '+missing+' 张图片无法嵌入' : '';
     guard();
     let blob,ext=type;
     if(type==='md') blob=new Blob([markdown(out,name,docMode)],{type:'text/markdown;charset=utf-8'});
     else {
-      const {frame,paper}=await sheet(out,name,docMode);
+      const {frame,paper}=await sheet(out,name,docMode,type!=='png');
       let printing=false;
       try {
         guard();
