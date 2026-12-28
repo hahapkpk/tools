@@ -37,6 +37,9 @@ export function pickGroupNames(groups: PolicyGroups | undefined | null): string[
 export function pickDefaultGroup(groups: PolicyGroups | undefined | null, preferred?: string): string {
   const names = pickGroupNames(groups)
   if (preferred && names.includes(preferred)) return preferred
+  for (const cand of ['Global', 'Proxy', '节点选择', '手动选择']) {
+    if (names.includes(cand)) return cand
+  }
   const heur = names.find((n) => /节点|选择|手动|代理|Proxy|proxy|Select|select/.test(n))
   return heur || names[0] || ''
 }
@@ -163,45 +166,70 @@ export async function collectBase(
 // 出口 IP 与纯净度（权重思路来自 Egern 雷达 / LoonRadar）
 // ---------------------------------------------------------------------------
 
-export function classifyExit(v: any): Partial<ExitInfo> | null {
-  const clean = (s: unknown) =>
-    typeof s === 'string' && /^[\p{L}\p{N} .,&()'-]{1,100}$/u.test(s) && !/\d+\.\d+\.\d+\.\d+/.test(s)
-      ? s.trim()
-      : ''
-  const code = /^[A-Z]{2}$/.test(v?.location?.country_code) ? v.location.country_code : ''
-  if (!code || v?.error) return null
-  const city = clean(v?.location?.city) || clean(v?.city) || ''
-  const isp = clean(v?.asn?.org) || clean(v?.company?.name) || ''
-  const asnRaw = Number(v?.asn?.asn)
-  const asn = Number.isFinite(asnRaw) && asnRaw > 0 ? 'AS' + asnRaw : undefined
+export type ExitFlags = {
+  is_tor?: boolean
+  is_abuser?: boolean
+  is_proxy?: boolean
+  is_vpn?: boolean
+  is_datacenter?: boolean
+  is_mobile?: boolean
+}
 
-  const dc = v?.is_datacenter === true
-  const mobile = v?.is_mobile === true
-  const orgTypes = new Map([
-    ['isp', '运营商'], ['hosting', '托管服务商'], ['business', '其他机构'], ['government', '政务机构'],
-    ['banking', '金融机构'], ['education', '教育机构'],
-  ])
-  const orgLabels = [v?.company?.type, v?.asn?.type]
-    .map((x) => orgTypes.get(String(x || '').toLowerCase()))
-    .filter(Boolean) as string[]
-  const kind = dc ? '商业机房' : mobile ? '移动网络' : orgLabels.length === 1 ? orgLabels[0] : ''
-
-  const base: Partial<ExitInfo> = { cc: code, city, isp, asn, kind: kind || undefined }
-  if (!['is_tor', 'is_abuser', 'is_proxy', 'is_vpn', 'is_datacenter'].every((k) => typeof v?.[k] === 'boolean'))
-    return { ...base, score: null, risk: '未知' }
-
-  const n = Number(v.is_proxy) + Number(v.is_vpn)
+/** 按风险标记估算纯净度（0-100）与风险等级 */
+export function scoreExit(flags: ExitFlags): { score: number | null; risk: string } {
+  const need = ['is_tor', 'is_proxy', 'is_vpn', 'is_datacenter'] as const
+  if (!need.every((k) => typeof (flags as any)[k] === 'boolean')) return { score: null, risk: '未知' }
+  const dc = flags.is_datacenter === true
+  const mobile = flags.is_mobile === true
+  const tor = flags.is_tor === true
+  const abuser = flags.is_abuser === true
+  const n = Number(flags.is_proxy === true) + Number(flags.is_vpn === true)
   let score = dc ? 78 : mobile ? 92 : 72
-  score -= (dc ? 8 : 0) + (v.is_tor ? 55 : 0) + (v.is_abuser ? 35 : 0) + (n === 2 ? 30 : n === 1 ? 16 : 0)
-  if (mobile && !n && !v.is_tor && !v.is_abuser) score += 3
+  score -= (dc ? 8 : 0) + (tor ? 55 : 0) + (abuser ? 35 : 0) + (n === 2 ? 30 : n === 1 ? 16 : 0)
+  if (mobile && !n && !tor && !abuser) score += 3
   score = Math.max(0, score)
   const risk =
-    v.is_tor || v.is_abuser || score < 45 || (n === 2 && score < 60)
+    tor || abuser || score < 45 || (n === 2 && score < 60)
       ? '高风险'
       : score < 75 || dc || n
         ? '中风险'
         : '低风险'
-  return { ...base, score, risk }
+  return { score, risk }
+}
+
+const ORG_TYPE_LABELS: Record<string, string> = {
+  isp: '运营商', hosting: '托管服务商', business: '其他机构', government: '政务机构',
+  banking: '金融机构', education: '教育机构',
+}
+
+export type ExitMeta = {
+  ip: string
+  cc?: string
+  city?: string
+  isp?: string
+  asn?: string
+  orgType?: string
+  flags: ExitFlags
+  at: number
+}
+
+export function makeExit(meta: ExitMeta): ExitInfo {
+  const { score, risk } = scoreExit(meta.flags)
+  const out: ExitInfo = { ip: meta.ip, at: meta.at, score, risk }
+  if (meta.cc && /^[A-Za-z]{2}$/.test(meta.cc)) out.cc = meta.cc.toUpperCase()
+  if (meta.city) out.city = meta.city
+  if (meta.isp) out.isp = meta.isp
+  if (meta.asn) out.asn = meta.asn
+  const label = meta.orgType ? ORG_TYPE_LABELS[String(meta.orgType).toLowerCase()] : undefined
+  const kind = meta.flags.is_datacenter === true ? '商业机房' : meta.flags.is_mobile === true ? '移动网络' : label
+  if (kind) out.kind = kind
+  return out
+}
+
+function cleanStr(s: unknown): string {
+  return typeof s === 'string' && /^[\p{L}\p{N} .,&()'-]{1,100}$/u.test(s) && !/\d+\.\d+\.\d+\.\d+/.test(s)
+    ? s.trim()
+    : ''
 }
 
 function trace(text: string): Record<string, string> {
@@ -213,27 +241,76 @@ function trace(text: string): Record<string, string> {
   return out
 }
 
-/** 经当前网络出口取 IP 与纯净度。成功返回新的 ExitInfo，整体失败抛错 */
+/** 经当前网络出口取 IP 与纯净度。顺序：IPScope → ipwho.is → Cloudflare trace + Surge GeoIP */
 export async function fetchExitInfo(cfg: SurgeConfig): Promise<ExitInfo> {
   const at = Date.now()
-  // 主来源：ipapi.is（字段最全，可算纯净度）
+
+  // 1) IPScope：免费且有 is_proxy / is_vpn / is_tor_exit / is_hosting / is_mobile
   try {
-    const res = await request('https://api.ipapi.is/', {
+    const res = await request('https://api.ipscope.io/v1/ip/me', {
+      method: 'GET',
+      timeout: 4,
+      debugLabel: 'surge radar exit',
+    })
+    if (res.ok) {
+      const d: any = await res.json()
+      if (d?.ip) {
+        return makeExit({
+          ip: String(d.ip),
+          cc: d.geo?.country_code || d.geo?.declared_country_code,
+          city: cleanStr(d.geo?.city),
+          isp: cleanStr(d.network?.organization),
+          asn: d.network?.asn ? 'AS' + d.network.asn : undefined,
+          flags: {
+            is_tor: d.security?.is_tor_exit,
+            is_proxy: d.security?.is_proxy,
+            is_vpn: d.security?.is_vpn,
+            is_datacenter: d.connection?.is_hosting ?? d.security?.is_hosting,
+            is_mobile: d.connection?.is_mobile,
+          },
+          at,
+        })
+      }
+    }
+  } catch {
+    // 换下一个来源
+  }
+
+  // 2) ipwho.is：免费返回 country_code / connection（security 字段可能需要 Key）
+  try {
+    const res = await request('https://ipwho.is/?lang=zh-CN', {
       method: 'GET',
       timeout: 4,
       debugLabel: 'surge radar exit',
     })
     if (res.ok) {
       const j: any = await res.json()
-      const c = classifyExit(j)
-      if (c && j?.ip) {
-        return { ...c, ip: String(j.ip), at }
+      if (j?.success !== false && j?.ip) {
+        const sec = j.security || {}
+        return makeExit({
+          ip: String(j.ip),
+          cc: j.country_code,
+          city: cleanStr(j.city),
+          isp: cleanStr(j.connection?.isp) || cleanStr(j.connection?.org),
+          asn: j.connection?.asn ? 'AS' + j.connection.asn : undefined,
+          orgType: j.connection?.type,
+          flags: {
+            is_tor: sec.tor,
+            is_proxy: sec.proxy,
+            is_vpn: sec.vpn,
+            is_datacenter: sec.hosting ?? (j.connection?.type === 'hosting' ? true : undefined),
+            is_mobile: sec.mobile ?? j.mobile,
+            is_abuser: sec.abuser,
+          },
+          at,
+        })
       }
     }
   } catch {
-    // 落到 cloudflare trace
+    // 换下一个来源
   }
-  // 兜底：Cloudflare trace + Surge 本地 GeoIP
+
+  // 3) 兜底：Cloudflare trace + Surge 本地 GeoIP
   const res = await request('https://www.cloudflare.com/cdn-cgi/trace', {
     method: 'GET',
     timeout: 4,

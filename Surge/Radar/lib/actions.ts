@@ -76,8 +76,10 @@ export async function refreshLatency(): Promise<number | null> {
   const snap = loadSnapshot()
   const node = snap?.node
   if (!node) return null
-  const res = await testPolicy(cfg, node)
-  const ms = findTestLatency(res, node)
+  // 测不通时 Surge 会回 503（空 body），这里当作「本次没测到」，不清掉上次的值
+  let res: any = null
+  try { res = await testPolicy(cfg, node) } catch { res = null }
+  const ms = findTestLatency(res || undefined, node)
   if (snap && ms !== null) {
     snap.latency = ms
     snap.latencyAt = Date.now()
