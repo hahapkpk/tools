@@ -1,5 +1,5 @@
 {
-  "updated_at_utc": "2026-12-27T22:20:05+00:00",
+  "updated_at_utc": "2026-12-28T06:42:43+00:00",
   "channel_count": 32,
   "stream_count": 39,
   "priority_channels": {
@@ -135,13 +135,14 @@
   "verification": {
     "verified_entries": 3,
     "unverified_fallback_entries": 36,
-    "rejected_candidates": 206,
-    "candidate_urls": 209,
+    "rejected_candidates": 208,
+    "candidate_urls": 211,
     "rejected_reasons": {
-      "fetch_error": 86,
-      "slow": 68,
-      "segment_failed": 41,
+      "fetch_error": 78,
+      "slow": 70,
+      "segment_failed": 47,
       "short_sample": 5,
+      "high_latency": 2,
       "not_live": 2,
       "http_404": 1,
       "http_502": 1,
@@ -155,22 +156,22 @@
   "sources": [
     {
       "source": "OrangeWay520",
-      "downloaded": 373,
+      "downloaded": 376,
       "status": "ok"
     },
     {
       "source": "Lightconer",
-      "downloaded": 486,
+      "downloaded": 485,
       "status": "ok"
     },
     {
       "source": "Chaniug",
-      "downloaded": 264,
+      "downloaded": 262,
       "status": "ok"
     },
     {
       "source": "iptv-org",
-      "downloaded": 138,
+      "downloaded": 139,
       "status": "ok"
     }
   ],
