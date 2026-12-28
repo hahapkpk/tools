@@ -871,7 +871,7 @@
   function update() {
     const count=selected().length;
     status.textContent=list.length ? '已选 '+count+' / '+list.length+' 条消息' : '暂未找到消息，请打开对话并等待回答加载。';
-    all(panel,'.formats button,.print,.preview').forEach(b=>b.disabled=busy || !count);
+    all(panel,'.formats button,.print,.preview').forEach(b=>b.disabled=busy || (b!==manager && !count));
   }
   function setList(data) {
     list=data; choices.replaceChildren();

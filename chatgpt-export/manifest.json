@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ChatGPT 对话导出 · 矢量 PDF",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "编辑导出范围、预览 A4 分页，保存矢量 PDF、Word、Markdown 或长图。",
   "permissions": [
     "debugger",

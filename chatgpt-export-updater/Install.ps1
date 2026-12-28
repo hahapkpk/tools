@@ -19,7 +19,7 @@ try {
  foreach($f in @('public.xml','Manage.ps1','Update.cmd','Rollback.cmd')){Copy-Item -LiteralPath $f -Destination $homeDir}
  $trusted="$homeDir\trusted\$version.json"
  if(!(Test-Path $trusted)){
-  $meta=if($version -eq '2.0.0'){'baseline-2.0.0.json'}else{'version.json'}
+  $meta=if($version -in @('2.0.0','2.1.0')){"baseline-$version.json"}else{'version.json'}
   if((Get-Content $meta -Raw -Encoding UTF8|ConvertFrom-Json).version -ne $version){throw '当前版本没有匹配的签名'}
   Copy-Item $meta $trusted
  }

@@ -1,6 +1,6 @@
 # ChatGPT 导出扩展的 Windows 更新程序
 
-[扩展源码](../chatgpt-export/) · [发布包](https://github.com/hahapkpk/tools/releases/tag/chatgpt-export-v2.1.0)
+[扩展源码](../chatgpt-export/) · [发布包](https://github.com/hahapkpk/tools/releases/tag/chatgpt-export-v2.1.1)
 
 ## 首次安装
 
