@@ -1,0 +1,9 @@
+{
+  "name": "Magpie Radar",
+  "version": "1.0.0",
+  "icon": "chart.pie.fill",
+  "color": "#7B52D3",
+  "description": "Magpie 额度小组件：读电脑上 Magpie 网关的 /v1/magpie/quotas，在桌面看各产品 / 账号的剩余额度。",
+  "entry": "index.tsx",
+  "runInApp": true
+}
