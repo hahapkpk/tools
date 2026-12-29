@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         夸克链接预检与保存重命名（手机适配）
 // @namespace    local.codex
-// @version      1.0.8
+// @version      1.0.9
 // @description  电影页预检夸克链接，传递片名，在夸克分享页保存后重命名；含回收站面板。
 // @author       hahapkpk
 // @license      MIT
@@ -1982,7 +1982,7 @@ html.qsr-phone body .share-detail-content .share-content:has(#quark-save-rename)
     const candidates = Array.from(document.querySelectorAll('li, button, a, [role="tab"], [data-tab], [data-target]'));
     return candidates.find((el) => {
       const text = el.textContent?.trim().replace(/\s+/g, '') || '';
-      if (!/^夸克网盘/.test(text)) return false;
+      if (!/^夸克网盘/.test(text) || text.length > 12) return false;
       const groupText = el.parentElement?.textContent || '';
       return NETDISK_TAB_RE.test(groupText);
     }) || null;
@@ -1994,14 +1994,34 @@ html.qsr-phone body .share-detail-content .share-content:has(#quark-save-rename)
     return new Set(matched).size > 1;
   }
 
+  // 站点改版后，网盘筛选项（含「夸克网盘」）默认折叠在顶部「网盘 / 网盘资源」大标签下，
+  // 未点开时 DOM 里根本没有这些筛选项。这里先定位顶部的网盘大标签。
+  function findNetdiskMainTab() {
+    const norm = (el) => el.textContent?.trim().replace(/\s+/g, '') || '';
+    const isNetdiskTab = (text) => /^网盘/.test(text) && !/^网盘(下载|分享)/.test(text) && text.length <= 10;
+    const allTabs = Array.from(document.querySelectorAll('ul.all-tabs > li, [role="tablist"] > [role="tab"]'));
+    const fromAllTabs = allTabs.find((el) => isNetdiskTab(norm(el)) && isVisible(el));
+    if (fromAllTabs) return fromAllTabs;
+    const candidates = Array.from(document.querySelectorAll('li, button, a, [role="tab"], [data-tab], [data-target]'));
+    return candidates.find((el) => isNetdiskTab(norm(el)) && isVisible(el)) || null;
+  }
+
   function autoSelectQuarkTab() {
     const tab = findQuarkTab();
-    if (!tab || !hasMultipleNetdiskTabs(tab) || !isVisible(tab) || isActiveTab(tab)) {
-      return false;
+    if (tab && isVisible(tab) && hasMultipleNetdiskTabs(tab)) {
+      if (isActiveTab(tab)) return true;
+      tab.click();
+      log('selected quark tab', tab.textContent?.trim());
+      return true;
     }
-    tab.click();
-    log('selected quark tab', tab.textContent?.trim());
-    return true;
+    // 找不到可见的「夸克网盘」筛选项：先点开顶部的「网盘」大标签，
+    // 待筛选项渲染出来后再选中「夸克网盘」。
+    const mainTab = findNetdiskMainTab();
+    if (mainTab && !isActiveTab(mainTab)) {
+      mainTab.click();
+      log('opened netdisk main tab', mainTab.textContent?.trim());
+    }
+    return false;
   }
 
   function normalizeRenameTitle(title) {
@@ -2030,10 +2050,18 @@ html.qsr-phone body .share-detail-content .share-content:has(#quark-save-rename)
   function activate() {
     document.documentElement.setAttribute('data-' + SCRIPT_ID, '1');
 
+    // 新版站点把网盘筛选项折叠在顶部「网盘」大标签下，需要先点开再选「夸克网盘」；
+    // 观察 + 轮询双保险，直到筛选项出现并选中为止。
     if (!autoSelectQuarkTab()) {
-      const tabOb = new MutationObserver((_, ob) => { if (autoSelectQuarkTab()) ob.disconnect(); });
+      let quarkTimer = null;
+      const tabOb = new MutationObserver(() => {
+        if (autoSelectQuarkTab() && quarkTimer) { clearInterval(quarkTimer); quarkTimer = null; tabOb.disconnect(); }
+      });
       tabOb.observe(document.body || document.documentElement, { childList: true, subtree: true });
-      setTimeout(() => tabOb.disconnect(), 8000);
+      quarkTimer = setInterval(() => {
+        if (autoSelectQuarkTab()) { clearInterval(quarkTimer); quarkTimer = null; tabOb.disconnect(); }
+      }, 250);
+      setTimeout(() => { if (quarkTimer) { clearInterval(quarkTimer); quarkTimer = null; } tabOb.disconnect(); }, 10000);
     }
 
     collectLinks();
