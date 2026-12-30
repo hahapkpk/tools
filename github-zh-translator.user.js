@@ -2,8 +2,8 @@
 // @name         GitHub 中文化增强版
 // @name:en      GitHub Chinese Translator Pro
 // @namespace    https://github.com/hahapkpk/tools
-// @version      1.10.0
-// @description  将 GitHub 界面（导航、下拉菜单、弹窗、工具提示、Shadow DOM 时间、关于简介、README、Issue/PR 等）自动译为简体中文。默认开启界面、仓库「关于」简介与 README 自动翻译，支持页内按钮无刷新还原/切换；内置多源在线翻译与快切熔断机制，支持配置 AI（本机 Magpie 模型可选取 / DeepSeek / 硅基流动 / 智谱 GLM / OpenAI 兼容）、百度及腾讯云翻译源；1.2.0 起 ⑥ 菜单直接拉取 Magpie /models 列表选模型；1.3.0 起失败不判死：源熔断只冷却 15s 并半开恢复，批次失败按 0.6s 起指数退避重试（最多 8 次），AI 输出条数对不齐时自动二分拆批、同批重复文案去重；1.4.0 取沉浸式「增强模式」：每批 8 条（按平均长度动态 3–8）、thinking disabled 提速、AI 返回缺口只补发缺的条目；1.5.0 按网关实测（p90 约 22s、16% 429）：429 只冷却 4s 并放慢请求节奏、aiTimeout 45s、收到 429 时不再当成硬故障；1.6.0 新增官方 DeepSeek 备用源（⑥ᵇ 配置，默认 https://api.deepseek.com / deepseek-chat），本机 Magpie 不可达时自动落到官方。1.7.0 起默认改用官方 DeepSeek（本机 Magpie 默认停用，⑫ 可切回）。1.8.0 新增繁体中文正文自动转简体（内置 OpenCC 字表，覆盖 README / 关于简介等正文）。1.10.0 新增智谱 GLM-4-Flash 免费源（⑥ᶻ 配置，默认 https://open.bigmodel.cn/api/paas/v4 / glm-4-flash），设为默认首选 AI 源，DeepSeek 降为兜底。
+// @version      1.10.1
+// @description  将 GitHub 界面（导航、下拉菜单、弹窗、工具提示、Shadow DOM 时间、关于简介、README、Issue/PR 等）自动译为简体中文。默认开启界面、仓库「关于」简介与 README 自动翻译，支持页内按钮无刷新还原/切换；内置多源在线翻译与快切熔断机制，支持配置 AI（本机 Magpie 模型可选取 / DeepSeek / 硅基流动 / 智谱 GLM / OpenAI 兼容）、百度及腾讯云翻译源；1.2.0 起 ⑥ 菜单直接拉取 Magpie /models 列表选模型；1.3.0 起失败不判死：源熔断只冷却 15s 并半开恢复，批次失败按 0.6s 起指数退避重试（最多 8 次），AI 输出条数对不齐时自动二分拆批、同批重复文案去重；1.4.0 取沉浸式「增强模式」：每批 8 条（按平均长度动态 3–8）、thinking disabled 提速、AI 返回缺口只补发缺的条目；1.5.0 按网关实测（p90 约 22s、16% 429）：429 只冷却 4s 并放慢请求节奏、aiTimeout 45s、收到 429 时不再当成硬故障；1.6.0 新增官方 DeepSeek 备用源（⑥ᵇ 配置，默认 https://api.deepseek.com / deepseek-chat），本机 Magpie 不可达时自动落到官方。1.7.0 起默认改用官方 DeepSeek（本机 Magpie 默认停用，⑫ 可切回）。1.8.0 新增繁体中文正文自动转简体（内置 OpenCC 字表，覆盖 README / 关于简介等正文）。1.10.0 新增智谱 GLM-4-Flash 免费源（⑥ᶻ 配置，默认 https://open.bigmodel.cn/api/paas/v4 / glm-4-flash），设为默认首选 AI 源，DeepSeek 降为兜底。1.10.1 设置面板新增「当前翻译源」状态卡：首选源/模型/接口/回退链/上次实际使用。
 // @description:en  Translate GitHub UI, About descriptions, and READMEs into Simplified Chinese automatically by default, with in-place toggle/restore buttons, 2026 React/Primer selectors, and resilient online translation providers.
 // @author       hahapkpk
 // @match        https://github.com/*
@@ -2290,6 +2290,41 @@
 
   const providerState = Object.create(null);
 
+  // 翻译源展示名
+  const PROVIDER_LABELS = {
+    zhipu: '智谱 GLM（免费）',
+    deepseek: 'DeepSeek',
+    ai: 'Magpie / 兼容 AI',
+    googleClient: '谷歌翻译(轻量)',
+    google: '谷歌翻译(gtx)',
+    bingWeb: '必应翻译',
+    youdaoMobile: '有道翻译',
+    mymemory: 'MyMemory',
+    baidu: '百度翻译',
+    tencentcloud: '腾讯云翻译',
+  };
+
+  function providerModelOf(name) {
+    if (name === 'zhipu') return (creds.zhipu && creds.zhipu.model) || '';
+    if (name === 'deepseek') return (creds.deepseek && creds.deepseek.model) || '';
+    if (name === 'ai') return (creds.ai && creds.ai.model) || '';
+    return '';
+  }
+
+  function providerHostOf(name) {
+    const c = name === 'zhipu' ? creds.zhipu : name === 'deepseek' ? creds.deepseek : name === 'ai' ? creds.ai : null;
+    if (!c || !c.baseUrl) return '';
+    try { return new URL(c.baseUrl).host; } catch (e) { return String(c.baseUrl); }
+  }
+
+  function providerOrder() {
+    const head = creds.pref === 'ai' ? ['ai', 'zhipu', 'deepseek'] : ['zhipu', 'deepseek'];
+    return head.concat(CFG.providers.filter((p) => p !== 'ai' && p !== 'deepseek' && p !== 'zhipu'));
+  }
+
+  let lastProviderUsed = '';
+  let lastProviderUsedAt = 0;
+
   function providerAvailable(name) {
     if (!isConfigured(name)) return false;
     const st = providerState[name];
@@ -2325,8 +2360,7 @@
   async function translateTexts(texts) {
     let attempted = false;
     // 默认：智谱 GLM-4-Flash 免费档 → 官方 DeepSeek → 其它；⑫ 切到 'ai' 才启用 Magpie 优先
-    const head = creds.pref === 'ai' ? ['ai', 'zhipu', 'deepseek'] : ['zhipu', 'deepseek'];
-    const order = head.concat(CFG.providers.filter((p) => p !== 'ai' && p !== 'deepseek' && p !== 'zhipu'));
+    const order = providerOrder();
     for (const name of order) {
       const fn = PROVIDERS[name];
       if (!fn || !providerAvailable(name)) continue;
@@ -2336,6 +2370,8 @@
         if (Array.isArray(r) && r.length === texts.length) {
           providerOk(name);
           lastTlReason = '';
+          lastProviderUsed = name;
+          lastProviderUsedAt = Date.now();
           return r;
         }
         providerFail(name);
@@ -3134,7 +3170,7 @@
       #ghzh-settings{width:min(560px,100%);max-height:min(680px,calc(100vh - 32px));overflow:auto;background:#161b22;border:1px solid #30363d;border-radius:10px;box-shadow:0 16px 48px #010409;outline:0}
       .ghzh-settings-head{display:flex;align-items:center;justify-content:space-between;padding:16px 18px 12px;border-bottom:1px solid #30363d}.ghzh-settings-head h2{margin:0;font-size:16px;color:#f0f6fc}.ghzh-settings-close{font-size:20px;line-height:1;border:0;background:transparent;color:#8b949e;cursor:pointer;padding:4px 8px}.ghzh-settings-close:hover{color:#fff}
       .ghzh-settings-tabs{display:flex;gap:4px;padding:10px 12px 0}.ghzh-settings-tab{border:0;border-bottom:2px solid transparent;background:transparent;color:#8b949e;cursor:pointer;padding:9px 12px}.ghzh-settings-tab[aria-selected="true"]{color:#f0f6fc;border-bottom-color:#2f81f7}.ghzh-settings-tab:focus-visible,.ghzh-setting-action:focus-visible,.ghzh-settings-close:focus-visible{outline:2px solid #58a6ff;outline-offset:2px}
-      .ghzh-settings-content{padding:14px 16px 18px}.ghzh-settings-group{display:grid;gap:8px}.ghzh-setting-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;background:#0d1117;border:1px solid #21262d;border-radius:7px}.ghzh-setting-row span{min-width:0}.ghzh-setting-row small{display:block;color:#8b949e;margin-top:3px}.ghzh-setting-action{border:1px solid #30363d;border-radius:6px;background:#21262d;color:#f0f6fc;cursor:pointer;padding:6px 10px;white-space:nowrap}.ghzh-setting-action:hover{background:#30363d}.ghzh-setting-action.danger{color:#ff7b72;border-color:#6e3630}.ghzh-setting-action:disabled{opacity:.45;cursor:not-allowed}.ghzh-settings-panel[hidden]{display:none}
+      .ghzh-settings-content{padding:14px 16px 18px}.ghzh-settings-group{display:grid;gap:8px}.ghzh-setting-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;background:#0d1117;border:1px solid #21262d;border-radius:7px}.ghzh-setting-row span{min-width:0}.ghzh-source-status{display:block}.ghzh-source-status strong{display:block;font-size:13px;color:#f0f6fc;margin-bottom:4px}.ghzh-source-status small{display:block;color:#8b949e;line-height:1.7;white-space:pre-line}.ghzh-setting-row small{display:block;color:#8b949e;margin-top:3px}.ghzh-setting-action{border:1px solid #30363d;border-radius:6px;background:#21262d;color:#f0f6fc;cursor:pointer;padding:6px 10px;white-space:nowrap}.ghzh-setting-action:hover{background:#30363d}.ghzh-setting-action.danger{color:#ff7b72;border-color:#6e3630}.ghzh-setting-action:disabled{opacity:.45;cursor:not-allowed}.ghzh-settings-panel[hidden]{display:none}
       .ghzh-magpie{display:grid;gap:8px;padding:10px 12px;background:#0d1117;border:1px solid #21262d;border-radius:7px}.ghzh-magpie-bar{display:flex;align-items:center;gap:8px}.ghzh-magpie-bar strong{font-size:13px;color:#f0f6fc}.ghzh-magpie-status{flex:1;min-width:0;font-size:12px;color:#8b949e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ghzh-magpie-status.is-error{color:#ff7b72}.ghzh-magpie-search{width:100%;box-sizing:border-box;background:#161b22;border:1px solid #30363d;border-radius:6px;color:#f0f6fc;padding:6px 9px;font:13px inherit}.ghzh-magpie-search:focus-visible{outline:2px solid #58a6ff;outline-offset:1px}.ghzh-magpie-list{display:grid;gap:4px;max-height:200px;overflow:auto}.ghzh-magpie-item{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;text-align:left;border:1px solid #21262d;border-radius:6px;background:#161b22;color:#e6edf3;cursor:pointer;padding:6px 9px;font:12px ui-monospace,SFMono-Regular,Consolas,monospace;word-break:break-all}.ghzh-magpie-item:hover{border-color:#30363d}.ghzh-magpie-item[aria-selected="true"]{border-color:#2f81f7;background:#1c2d41}.ghzh-magpie-item:focus-visible{outline:2px solid #58a6ff;outline-offset:1px}.ghzh-magpie-badge{flex:none;font:11px inherit;color:#7ee787;border:1px solid #238636;border-radius:10px;padding:0 6px}.ghzh-magpie-empty{font-size:12px;color:#8b949e;padding:6px 2px}.ghzh-magpie-foot{display:flex;align-items:center;justify-content:space-between;gap:8px}.ghzh-magpie-hint{min-width:0;font-size:12px;color:#8b949e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ghzh-magpie-confirm{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid #6e3630;border-radius:6px;font-size:12px;color:#ffdcd7}.ghzh-magpie-confirm[hidden]{display:none}.ghzh-magpie-confirm .ghzh-magpie-confirm-actions{display:flex;gap:6px}
     `;
     (document.head || document.documentElement).appendChild(style);
@@ -3417,12 +3453,40 @@
     refreshers.push(renderMagpie);
 
     const current = document.createElement('div');
-    current.className = 'ghzh-setting-row';
+    current.className = 'ghzh-setting-row ghzh-source-status';
     current.setAttribute('role', 'status');
     panels[1].appendChild(current);
     refreshers.push(() => {
-      current.textContent = '当前 AI 源：' + (creds.pref === 'ai'
-        ? 'Magpie / 兼容 AI 优先，智谱 / DeepSeek 兜底' : '智谱 GLM-4-Flash（免费）优先，DeepSeek 兜底');
+      const order = providerOrder();
+      const usable = order.filter((n) => providerAvailable(n));
+      const configured = order.filter((n) => isConfigured(n));
+      const top = usable[0] || '';
+      const lines = [];
+      lines.push('优先模式：' + (creds.pref === 'ai' ? 'Magpie / 兼容 AI 优先' : '智谱 GLM 免费优先（默认）'));
+      if (top) {
+        const model = providerModelOf(top);
+        lines.push('首选：' + (PROVIDER_LABELS[top] || top) + (model ? ' · ' + model : ''));
+        const host = providerHostOf(top);
+        if (host) lines.push('接口：' + host);
+      } else {
+        lines.push('首选：当前无可用 AI 源（均在冷却或未配置）');
+      }
+      lines.push('回退：' + (configured.length ? configured.map((n) => PROVIDER_LABELS[n] || n).join(' → ') : '无'));
+      if (lastProviderUsed) {
+        const d = new Date(lastProviderUsedAt);
+        const pad = (x) => String(x).padStart(2, '0');
+        const t = pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+        const lm = providerModelOf(lastProviderUsed);
+        lines.push('上次实际使用：' + (PROVIDER_LABELS[lastProviderUsed] || lastProviderUsed) + (lm ? ' · ' + lm : '') + ' · ' + t);
+      } else {
+        lines.push('上次实际使用：本次会话尚未翻译');
+      }
+      current.textContent = '';
+      const title = document.createElement('strong');
+      title.textContent = '当前翻译源';
+      const detail = document.createElement('small');
+      detail.textContent = lines.join('\n');
+      current.append(title, detail);
     });
     row(panels[1], '切换 AI 优先源', '沿用原有优先级与免费源回退逻辑', actionButton('切换源', '⑫'));
     [['智谱 GLM（免费）', 'zhipu', '⑥ᶻ'], ['DeepSeek', 'deepseek', '⑥ᵇ'], ['Magpie', 'ai', '⑥'], ['兼容 AI', 'ai', '⑥'], ['百度翻译', 'baidu', '④'], ['腾讯云翻译', 'tencentcloud', '⑤']].forEach(([label, name, prefix]) => {
