@@ -2,8 +2,8 @@
 // @name         GitHub 中文化增强版
 // @name:en      GitHub Chinese Translator Pro
 // @namespace    https://github.com/hahapkpk/tools
-// @version      1.10.1
-// @description  将 GitHub 界面（导航、下拉菜单、弹窗、工具提示、Shadow DOM 时间、关于简介、README、Issue/PR 等）自动译为简体中文。默认开启界面、仓库「关于」简介与 README 自动翻译，支持页内按钮无刷新还原/切换；内置多源在线翻译与快切熔断机制，支持配置 AI（本机 Magpie 模型可选取 / DeepSeek / 硅基流动 / 智谱 GLM / OpenAI 兼容）、百度及腾讯云翻译源；1.2.0 起 ⑥ 菜单直接拉取 Magpie /models 列表选模型；1.3.0 起失败不判死：源熔断只冷却 15s 并半开恢复，批次失败按 0.6s 起指数退避重试（最多 8 次），AI 输出条数对不齐时自动二分拆批、同批重复文案去重；1.4.0 取沉浸式「增强模式」：每批 8 条（按平均长度动态 3–8）、thinking disabled 提速、AI 返回缺口只补发缺的条目；1.5.0 按网关实测（p90 约 22s、16% 429）：429 只冷却 4s 并放慢请求节奏、aiTimeout 45s、收到 429 时不再当成硬故障；1.6.0 新增官方 DeepSeek 备用源（⑥ᵇ 配置，默认 https://api.deepseek.com / deepseek-chat），本机 Magpie 不可达时自动落到官方。1.7.0 起默认改用官方 DeepSeek（本机 Magpie 默认停用，⑫ 可切回）。1.8.0 新增繁体中文正文自动转简体（内置 OpenCC 字表，覆盖 README / 关于简介等正文）。1.10.0 新增智谱 GLM-4-Flash 免费源（⑥ᶻ 配置，默认 https://open.bigmodel.cn/api/paas/v4 / glm-4-flash），设为默认首选 AI 源，DeepSeek 降为兜底。1.10.1 设置面板新增「当前翻译源」状态卡：首选源/模型/接口/回退链/上次实际使用。
+// @version      1.11.0
+// @description  将 GitHub 界面（导航、下拉菜单、弹窗、工具提示、Shadow DOM 时间、关于简介、README、Issue/PR 等）自动译为简体中文。默认开启界面、仓库「关于」简介与 README 自动翻译，支持页内按钮无刷新还原/切换；内置多源在线翻译与快切熔断机制，支持配置 AI（本机 Magpie 模型可选取 / DeepSeek / 硅基流动 / 智谱 GLM / OpenAI 兼容）、百度及腾讯云翻译源；1.2.0 起 ⑥ 菜单直接拉取 Magpie /models 列表选模型；1.3.0 起失败不判死：源熔断只冷却 15s 并半开恢复，批次失败按 0.6s 起指数退避重试（最多 8 次），AI 输出条数对不齐时自动二分拆批、同批重复文案去重；1.4.0 取沉浸式「增强模式」：每批 8 条（按平均长度动态 3–8）、thinking disabled 提速、AI 返回缺口只补发缺的条目；1.5.0 按网关实测（p90 约 22s、16% 429）：429 只冷却 4s 并放慢请求节奏、aiTimeout 45s、收到 429 时不再当成硬故障；1.6.0 新增官方 DeepSeek 备用源（⑥ᵇ 配置，默认 https://api.deepseek.com / deepseek-chat），本机 Magpie 不可达时自动落到官方。1.7.0 起默认改用官方 DeepSeek（本机 Magpie 默认停用，⑫ 可切回）。1.8.0 新增繁体中文正文自动转简体（内置 OpenCC 字表，覆盖 README / 关于简介等正文）。1.10.0 新增智谱 GLM-4-Flash 免费源（⑥ᶻ 配置，默认 https://open.bigmodel.cn/api/paas/v4 / glm-4-flash），设为默认首选 AI 源，DeepSeek 降为兜底。1.10.1 设置面板新增「当前翻译源」状态卡：首选源/模型/接口/回退链/上次实际使用。1.11.0 翻译源面板改版：优先级列表（智谱 GLM-4-Flash → Magpie → DeepSeek 官方，可 ↑↓ 调整），带可用/冷却/未配置状态徽章与模型·接口信息；Magpie 选择器折叠进 details。
 // @description:en  Translate GitHub UI, About descriptions, and READMEs into Simplified Chinese automatically by default, with in-place toggle/restore buttons, 2026 React/Primer selectors, and resilient online translation providers.
 // @author       hahapkpk
 // @match        https://github.com/*
@@ -2317,9 +2317,18 @@
     try { return new URL(c.baseUrl).host; } catch (e) { return String(c.baseUrl); }
   }
 
+  // AI 源默认优先级：智谱（免费）→ Magpie → DeepSeek 官方
+  const AI_SOURCES = ['zhipu', 'ai', 'deepseek'];
+
+  function aiOrder() {
+    const saved = Array.isArray(creds.order) ? creds.order.filter((n) => AI_SOURCES.includes(n)) : [];
+    const out = saved.slice();
+    for (const n of AI_SOURCES) if (!out.includes(n)) out.push(n);
+    return out;
+  }
+
   function providerOrder() {
-    const head = creds.pref === 'ai' ? ['ai', 'zhipu', 'deepseek'] : ['zhipu', 'deepseek'];
-    return head.concat(CFG.providers.filter((p) => p !== 'ai' && p !== 'deepseek' && p !== 'zhipu'));
+    return aiOrder().concat(CFG.providers.filter((p) => !AI_SOURCES.includes(p)));
   }
 
   let lastProviderUsed = '';
@@ -3172,6 +3181,26 @@
       .ghzh-settings-tabs{display:flex;gap:4px;padding:10px 12px 0}.ghzh-settings-tab{border:0;border-bottom:2px solid transparent;background:transparent;color:#8b949e;cursor:pointer;padding:9px 12px}.ghzh-settings-tab[aria-selected="true"]{color:#f0f6fc;border-bottom-color:#2f81f7}.ghzh-settings-tab:focus-visible,.ghzh-setting-action:focus-visible,.ghzh-settings-close:focus-visible{outline:2px solid #58a6ff;outline-offset:2px}
       .ghzh-settings-content{padding:14px 16px 18px}.ghzh-settings-group{display:grid;gap:8px}.ghzh-setting-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;background:#0d1117;border:1px solid #21262d;border-radius:7px}.ghzh-setting-row span{min-width:0}.ghzh-source-status{display:block}.ghzh-source-status strong{display:block;font-size:13px;color:#f0f6fc;margin-bottom:4px}.ghzh-source-status small{display:block;color:#8b949e;line-height:1.7;white-space:pre-line}.ghzh-setting-row small{display:block;color:#8b949e;margin-top:3px}.ghzh-setting-action{border:1px solid #30363d;border-radius:6px;background:#21262d;color:#f0f6fc;cursor:pointer;padding:6px 10px;white-space:nowrap}.ghzh-setting-action:hover{background:#30363d}.ghzh-setting-action.danger{color:#ff7b72;border-color:#6e3630}.ghzh-setting-action:disabled{opacity:.45;cursor:not-allowed}.ghzh-settings-panel[hidden]{display:none}
       .ghzh-magpie{display:grid;gap:8px;padding:10px 12px;background:#0d1117;border:1px solid #21262d;border-radius:7px}.ghzh-magpie-bar{display:flex;align-items:center;gap:8px}.ghzh-magpie-bar strong{font-size:13px;color:#f0f6fc}.ghzh-magpie-status{flex:1;min-width:0;font-size:12px;color:#8b949e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ghzh-magpie-status.is-error{color:#ff7b72}.ghzh-magpie-search{width:100%;box-sizing:border-box;background:#161b22;border:1px solid #30363d;border-radius:6px;color:#f0f6fc;padding:6px 9px;font:13px inherit}.ghzh-magpie-search:focus-visible{outline:2px solid #58a6ff;outline-offset:1px}.ghzh-magpie-list{display:grid;gap:4px;max-height:200px;overflow:auto}.ghzh-magpie-item{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;text-align:left;border:1px solid #21262d;border-radius:6px;background:#161b22;color:#e6edf3;cursor:pointer;padding:6px 9px;font:12px ui-monospace,SFMono-Regular,Consolas,monospace;word-break:break-all}.ghzh-magpie-item:hover{border-color:#30363d}.ghzh-magpie-item[aria-selected="true"]{border-color:#2f81f7;background:#1c2d41}.ghzh-magpie-item:focus-visible{outline:2px solid #58a6ff;outline-offset:1px}.ghzh-magpie-badge{flex:none;font:11px inherit;color:#7ee787;border:1px solid #238636;border-radius:10px;padding:0 6px}.ghzh-magpie-empty{font-size:12px;color:#8b949e;padding:6px 2px}.ghzh-magpie-foot{display:flex;align-items:center;justify-content:space-between;gap:8px}.ghzh-magpie-hint{min-width:0;font-size:12px;color:#8b949e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ghzh-magpie-confirm{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid #6e3630;border-radius:6px;font-size:12px;color:#ffdcd7}.ghzh-magpie-confirm[hidden]{display:none}.ghzh-magpie-confirm .ghzh-magpie-confirm-actions{display:flex;gap:6px}
+      .ghzh-src-box{display:grid;gap:8px;padding:12px;background:#0d1117;border:1px solid #21262d;border-radius:8px}
+      .ghzh-src-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px}.ghzh-src-head strong{font-size:13px;color:#f0f6fc}.ghzh-src-head span{font-size:12px;color:#8b949e}
+      .ghzh-src-list{display:grid;gap:6px}
+      .ghzh-src-item{display:flex;align-items:center;gap:10px;padding:8px 10px;background:#161b22;border:1px solid #21262d;border-radius:7px}
+      .ghzh-src-item.is-top{border-color:#2f81f7;background:#0d1b2a}
+      .ghzh-src-rank{flex:none;width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#8b949e;background:#21262d}
+      .ghzh-src-item.is-top .ghzh-src-rank{background:#2f81f7;color:#fff}
+      .ghzh-src-main{flex:1;min-width:0}
+      .ghzh-src-name{font-size:13px;color:#e6edf3;display:flex;align-items:center;gap:6px}
+      .ghzh-src-tag{font-style:normal;font-size:11px;padding:0 5px;border-radius:9px;border:1px solid #30363d;color:#8b949e}
+      .ghzh-src-tag.free{color:#7ee787;border-color:#238636}.ghzh-src-tag.local{color:#79c0ff;border-color:#1f6feb}.ghzh-src-tag.paid{color:#d29922;border-color:#9e6a03}
+      .ghzh-src-meta{font-size:12px;color:#8b949e;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .ghzh-src-used{font-size:10px;padding:0 5px;border-radius:9px;border:1px solid #2f81f7;color:#58a6ff}
+      .ghzh-src-state{flex:none;font-size:11px;padding:1px 7px;border-radius:9px;border:1px solid #30363d;color:#8b949e}
+      .ghzh-src-state.is-ok{color:#7ee787;border-color:#238636}.ghzh-src-state.is-cool{color:#d29922;border-color:#9e6a03}
+      .ghzh-src-acts{flex:none;display:flex;gap:4px}.ghzh-src-acts .ghzh-setting-action{padding:3px 7px;font-size:12px}
+      .ghzh-src-foot{font-size:12px;color:#8b949e}
+      .ghzh-src-fallback{font-size:12px;color:#8b949e;padding:8px 10px;background:#0d1117;border:1px solid #21262d;border-radius:7px}
+      .ghzh-src-details{padding:10px 12px;background:#0d1117;border:1px solid #21262d;border-radius:8px}
+      .ghzh-src-details>summary{cursor:pointer;font-size:13px;color:#e6edf3}
     `;
     (document.head || document.documentElement).appendChild(style);
   }
@@ -3352,7 +3381,6 @@
     magpieApply.disabled = true;
     magpieFoot.append(magpieHint, magpieApply);
     magpieBox.append(magpieBar, magpieSearch, magpieList, magpieConfirm, magpieFoot);
-    panels[1].appendChild(magpieBox);
 
     let magpieIds = [];
     let magpiePicked = '';
@@ -3399,9 +3427,8 @@
       });
       magpieApply.disabled = !magpiePicked || !magpieIds.includes(magpiePicked);
       if (magpiePicked) {
-        const switching = creds.pref !== 'ai' ? '（AI 优先源将切到 Magpie）' : '';
-        magpieHint.textContent = '已选：' + magpiePicked + switching;
-        magpieHint.title = magpiePicked + switching;
+        magpieHint.textContent = '已选：' + magpiePicked + '（按优先级列表生效）';
+        magpieHint.title = magpiePicked;
       } else {
         magpieHint.textContent = magpieIds.length ? '先在上方选择一个模型' : '';
         magpieHint.title = '';
@@ -3416,7 +3443,6 @@
         return;
       }
       creds.ai = { baseUrl: MAGPIE_BASE, apiKey: magpieKey(), model: magpiePicked };
-      creds.pref = 'ai';
       saveCreds();
       magpieConfirm.hidden = true;
       showToast('已切换到 Magpie 模型：' + magpiePicked);
@@ -3452,46 +3478,122 @@
     magpieSearch.addEventListener('input', renderMagpie);
     refreshers.push(renderMagpie);
 
-    const current = document.createElement('div');
-    current.className = 'ghzh-setting-row ghzh-source-status';
-    current.setAttribute('role', 'status');
-    panels[1].appendChild(current);
-    refreshers.push(() => {
-      const order = providerOrder();
-      const usable = order.filter((n) => providerAvailable(n));
-      const configured = order.filter((n) => isConfigured(n));
-      const top = usable[0] || '';
-      const lines = [];
-      lines.push('优先模式：' + (creds.pref === 'ai' ? 'Magpie / 兼容 AI 优先' : '智谱 GLM 免费优先（默认）'));
-      if (top) {
-        const model = providerModelOf(top);
-        lines.push('首选：' + (PROVIDER_LABELS[top] || top) + (model ? ' · ' + model : ''));
-        const host = providerHostOf(top);
-        if (host) lines.push('接口：' + host);
-      } else {
-        lines.push('首选：当前无可用 AI 源（均在冷却或未配置）');
-      }
-      lines.push('回退：' + (configured.length ? configured.map((n) => PROVIDER_LABELS[n] || n).join(' → ') : '无'));
+    // —— 翻译源优先级列表：按顺序尝试，第一个可用源生效 ——
+    const srcBox = document.createElement('div');
+    srcBox.className = 'ghzh-src-box';
+    const srcHead = document.createElement('div');
+    srcHead.className = 'ghzh-src-head';
+    const srcHeadTitle = document.createElement('strong');
+    srcHeadTitle.textContent = '翻译源优先级';
+    const srcHeadHint = document.createElement('span');
+    srcHeadHint.textContent = '从上到下依次尝试，第一个可用源生效';
+    srcHead.append(srcHeadTitle, srcHeadHint);
+    const srcList = document.createElement('div');
+    srcList.className = 'ghzh-src-list';
+    const srcFoot = document.createElement('div');
+    srcFoot.className = 'ghzh-src-foot';
+    srcBox.append(srcHead, srcList, srcFoot);
+    panels[1].appendChild(srcBox);
+
+    const SRC_META = {
+      zhipu: { name: '智谱 GLM-4-Flash', tag: '免费', tagClass: 'free', cfg: '⑥ᶻ' },
+      ai: { name: 'Magpie 共享模型', tag: '本机', tagClass: 'local', cfg: '⑥' },
+      deepseek: { name: 'DeepSeek 官方', tag: '付费', tagClass: 'paid', cfg: '⑥ᵇ' },
+    };
+    const moveSource = (name, dir) => {
+      const order = aiOrder();
+      const i = order.indexOf(name);
+      const j = i + dir;
+      if (i < 0 || j < 0 || j >= order.length) return;
+      [order[i], order[j]] = [order[j], order[i]];
+      creds.order = order;
+      saveCreds();
+      settingsRefresh();
+    };
+    const renderSources = () => {
+      const order = aiOrder();
+      srcList.textContent = '';
+      order.forEach((name, idx) => {
+        const meta = SRC_META[name] || { tag: '', tagClass: '', cfg: '⑥' };
+        const item = document.createElement('div');
+        item.className = 'ghzh-src-item' + (idx === 0 ? ' is-top' : '');
+        const rank = document.createElement('span');
+        rank.className = 'ghzh-src-rank';
+        rank.textContent = String(idx + 1);
+        const main = document.createElement('div');
+        main.className = 'ghzh-src-main';
+        const nameRow = document.createElement('div');
+        nameRow.className = 'ghzh-src-name';
+        const nameText = document.createElement('span');
+        nameText.textContent = meta.name || PROVIDER_LABELS[name] || name;
+        const tag = document.createElement('em');
+        tag.className = 'ghzh-src-tag ' + meta.tagClass;
+        tag.textContent = meta.tag;
+        nameRow.append(nameText, tag);
+        const metaRow = document.createElement('div');
+        metaRow.className = 'ghzh-src-meta';
+        if (isConfigured(name)) {
+          const m = providerModelOf(name);
+          const h = providerHostOf(name);
+          metaRow.textContent = (m || '—') + (h ? ' · ' + h : '');
+        } else {
+          metaRow.textContent = '未配置 — 点「配置」填写';
+        }
+        main.append(nameRow, metaRow);
+        const st = providerState[name];
+        const cooling = !!(st && st.until && Date.now() < st.until);
+        if (lastProviderUsed === name) {
+          const usedTag = document.createElement('span');
+          usedTag.className = 'ghzh-src-used';
+          usedTag.textContent = '上次使用';
+          nameRow.appendChild(usedTag);
+        }
+        const state = document.createElement('span');
+        state.className = 'ghzh-src-state' + (isConfigured(name) ? (cooling ? ' is-cool' : ' is-ok') : '');
+        state.textContent = !isConfigured(name) ? '未配置' : (cooling ? '冷却中' : '可用');
+        const acts = document.createElement('div');
+        acts.className = 'ghzh-src-acts';
+        const cfgBtn = actionButton('配置', meta.cfg);
+        const up = settingButton('↑', () => moveSource(name, -1));
+        up.disabled = idx === 0;
+        up.setAttribute('aria-label', '上移 ' + (PROVIDER_LABELS[name] || name));
+        const down = settingButton('↓', () => moveSource(name, 1));
+        down.disabled = idx === order.length - 1;
+        down.setAttribute('aria-label', '下移 ' + (PROVIDER_LABELS[name] || name));
+        acts.append(cfgBtn, up, down);
+        item.append(rank, main, state, acts);
+        srcList.appendChild(item);
+      });
+      srcFoot.textContent = '';
+      const used = document.createElement('div');
       if (lastProviderUsed) {
         const d = new Date(lastProviderUsedAt);
         const pad = (x) => String(x).padStart(2, '0');
         const t = pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
         const lm = providerModelOf(lastProviderUsed);
-        lines.push('上次实际使用：' + (PROVIDER_LABELS[lastProviderUsed] || lastProviderUsed) + (lm ? ' · ' + lm : '') + ' · ' + t);
+        used.textContent = '上次实际使用：' + (PROVIDER_LABELS[lastProviderUsed] || lastProviderUsed) + (lm ? ' · ' + lm : '') + ' · ' + t;
       } else {
-        lines.push('上次实际使用：本次会话尚未翻译');
+        used.textContent = '上次实际使用：本次会话尚未翻译';
       }
-      current.textContent = '';
-      const title = document.createElement('strong');
-      title.textContent = '当前翻译源';
-      const detail = document.createElement('small');
-      detail.textContent = lines.join('\n');
-      current.append(title, detail);
-    });
-    row(panels[1], '切换 AI 优先源', '沿用原有优先级与免费源回退逻辑', actionButton('切换源', '⑫'));
-    [['智谱 GLM（免费）', 'zhipu', '⑥ᶻ'], ['DeepSeek', 'deepseek', '⑥ᵇ'], ['Magpie', 'ai', '⑥'], ['兼容 AI', 'ai', '⑥'], ['百度翻译', 'baidu', '④'], ['腾讯云翻译', 'tencentcloud', '⑤']].forEach(([label, name, prefix]) => {
+      const fb = document.createElement('div');
+      fb.className = 'ghzh-src-fallback';
+      fb.textContent = '内置兜底（无需配置）：谷歌(轻量) → 谷歌(gtx) → 必应 → 有道 → MyMemory';
+      srcFoot.append(used, fb);
+    };
+    refreshers.push(renderSources);
+
+    // —— Magpie 共享模型选择器（折叠在 details 里，避免占满面板）——
+    const magpieDetails = document.createElement('details');
+    magpieDetails.className = 'ghzh-src-details';
+    const magpieSummary = document.createElement('summary');
+    magpieSummary.textContent = 'Magpie 共享模型（点开选择）';
+    magpieDetails.append(magpieSummary, magpieBox);
+    panels[1].appendChild(magpieDetails);
+
+    // —— 可选付费源 ——
+    [['百度翻译', 'baidu', '④'], ['腾讯云翻译', 'tencentcloud', '⑤']].forEach(([label, name, prefix]) => {
       const button = actionButton('配置', prefix);
-      row(panels[1], label, name === 'ai' ? '上方实时列表可直接选；也可手动填写地址与模型 ID' : '复用原配置入口，不展示密钥', button);
+      row(panels[1], label, '可选：配置后加入回退链', button);
       refreshers.push(() => {
         button.textContent = isConfigured(name) ? '已配置 · 修改' : '配置';
         button.setAttribute('aria-label', '配置 ' + label);
@@ -3667,11 +3769,12 @@
       saveCreds();
       showToast('已保存官方 DeepSeek：' + model);
     });
-    addAction('⑫ 切换 AI 源：智谱 GLM 免费（默认）⇄ 本机 Magpie', () => {
-      creds.pref = creds.pref === 'ai' ? 'deepseek' : 'ai';
+    addAction('⑫ 交换前两位 AI 源（智谱 ⇄ Magpie）', () => {
+      const order = aiOrder();
+      [order[0], order[1]] = [order[1], order[0]];
+      creds.order = order;
       saveCreds();
-      showToast('当前 AI 源：' + (creds.pref === 'ai' ? '本机 Magpie 优先（智谱 / DeepSeek 兜底）' : '智谱 GLM-4-Flash 免费优先（Magpie 已停用）') +
-        '（Magpie' + (isConfigured('ai') ? '已配' : '未配') + ' / 智谱' + (isConfigured('zhipu') ? '已配' : '未配') + ' / DeepSeek' + (isConfigured('deepseek') ? '已配' : '未配') + '）');
+      showToast('当前优先级：' + order.map((n) => PROVIDER_LABELS[n] || n).join(' → '));
     });
     addAction('⑦ 清空所有自定义翻译密钥', () => {
       if (!confirmDanger('确定清空所有自定义翻译密钥吗？')) return;
