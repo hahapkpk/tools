@@ -1,7 +1,7 @@
 {
-  "updated_at_utc": "2026-12-29T20:00:08+00:00",
+  "updated_at_utc": "2026-12-30T19:36:29+00:00",
   "channel_count": 31,
-  "stream_count": 37,
+  "stream_count": 38,
   "priority_channels": {
     "CCTV-1": {
       "verified": 0,
@@ -9,7 +9,7 @@
     },
     "CCTV-13": {
       "verified": 0,
-      "unverified_fallback": 3
+      "unverified_fallback": 4
     },
     "CCTV-2": {
       "verified": 0,
@@ -97,7 +97,7 @@
     },
     "广东卫视": {
       "verified": 0,
-      "unverified_fallback": 0
+      "unverified_fallback": 1
     },
     "山东卫视": {
       "verified": 0,
@@ -109,7 +109,7 @@
     },
     "湖北卫视": {
       "verified": 0,
-      "unverified_fallback": 1
+      "unverified_fallback": 0
     },
     "深圳卫视": {
       "verified": 0,
@@ -134,20 +134,20 @@
   },
   "verification": {
     "verified_entries": 3,
-    "unverified_fallback_entries": 34,
-    "rejected_candidates": 177,
-    "candidate_urls": 180,
+    "unverified_fallback_entries": 35,
+    "rejected_candidates": 197,
+    "candidate_urls": 200,
     "rejected_reasons": {
-      "fetch_error": 83,
-      "slow": 53,
-      "segment_failed": 34,
+      "fetch_error": 84,
+      "slow": 71,
+      "segment_failed": 31,
+      "short_sample": 5,
       "high_latency": 1,
       "not_live": 1,
       "http_404": 1,
       "http_502": 1,
       "http_500": 1,
-      "http_403": 1,
-      "short_sample": 1
+      "http_403": 1
     },
     "min_speed_kib_s": 280,
     "max_start_latency_s": 4,
@@ -156,22 +156,22 @@
   "sources": [
     {
       "source": "OrangeWay520",
-      "downloaded": 375,
+      "downloaded": 361,
       "status": "ok"
     },
     {
       "source": "Lightconer",
-      "downloaded": 428,
+      "downloaded": 495,
       "status": "ok"
     },
     {
       "source": "Chaniug",
-      "downloaded": 257,
+      "downloaded": 249,
       "status": "ok"
     },
     {
       "source": "iptv-org",
-      "downloaded": 139,
+      "downloaded": 141,
       "status": "ok"
     }
   ],
