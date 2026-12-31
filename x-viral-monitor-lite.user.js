@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Viral Monitor Lite
 // @namespace    local.codex.x-viral-monitor-lite
-// @version      0.2.8
+// @version      0.2.9
 // @description  X timeline velocity badges, bookmark counts, and copy tweet as Markdown. No image viewer.
 // @match        https://x.com/*
 // @match        https://pro.x.com/*
@@ -77,6 +77,7 @@
   const pageWindow = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
   const thresholds = { trending: 1000, viral: 10000 };
   const tweetDataStore = new Map();
+  const MAX_TWEETS = 3000;
   let lastShareContext = null;
   let renderTimer = 0;
   let netPayloads = 0;
@@ -102,14 +103,6 @@
     text: '.whitespace-pre-wrap.wrap-anywhere[lang]',
     group: '[role="group"]',
     engagement: '[data-engagement-action]',
-    reply: '[data-engagement-action="reply"]',
-    bookmark: [
-      '[data-engagement-action="bookmark"]',
-      'button[aria-label="书签"]', 'button[aria-label="Bookmark"]',
-      'button[aria-label="已添加书签"]', 'button[aria-label="已加入书签"]',
-      'button[aria-label="Remove bookmark"]', 'button[aria-label="Remove Bookmark"]',
-      'button[aria-label^="从书签"]',
-    ].join(', '),
     menu: '[role="menu"]',
     menuItem: '[role="menuitem"]',
     ownBadge: '.xvl-badge, .xvm-badge',
@@ -271,13 +264,17 @@
     if (!record) {
       record = { api: {}, dom: {} };
       tweetDataStore.set(id, record);
+      // Map preserves insertion order: drop the oldest records once over cap.
+      while (tweetDataStore.size > MAX_TWEETS) {
+        tweetDataStore.delete(tweetDataStore.keys().next().value);
+      }
     }
 
     if (source === 'dom') {
       if (record.api.bookmarks === undefined && patch.bookmarks !== undefined && patch.bookmarks !== record.dom.bookmarks) {
         delete record.bookmarkOverride;
       }
-      record.dom = patch;
+      record.dom = { ...record.dom, ...patch };
       return;
     }
 
@@ -556,6 +553,9 @@
       return d.toISOString();
     };
 
+    // Freshly posted tweets render "刚刚" / "just now" / "now" instead of a number.
+    if (/^(刚刚|剛才|刚才|just\s*now|now)$/i.test(s)) return new Date().toISOString();
+
     let m = s.match(/^(\d+)\s*(秒|分钟|小时|天|周|seconds?|minutes?|hours?|days?|weeks?|sec|min|s|m|h|d|w)(?![a-z])/i);
     if (m) {
       const n = Number(m[1]);
@@ -616,7 +616,7 @@
       const value = parseHumanNumber(part);
       if (!Number.isFinite(value)) continue;
       if (/回复|repl/i.test(part)) out.replies = value;
-      else if (/转帖|转发|repost|retweet/i.test(part)) out.retweets = value;
+      else if (/转帖|转发|转推|repost|retweet/i.test(part)) out.retweets = value;
       else if (/喜欢|赞|like/i.test(part)) out.likes = value;
       else if (/书签|收藏|bookmark/i.test(part)) out.bookmarks = value;
       else if (/观看|查看|view/i.test(part)) out.views = value;
@@ -1102,7 +1102,10 @@
     injectStyles();
     watchDom();
     scheduleRender();
-    setInterval(scheduleRender, 2500);
+    setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
+      scheduleRender();
+    }, 2500);
   }
 
   installNetworkHook();
