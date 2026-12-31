@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Viral Monitor Lite
 // @namespace    local.codex.x-viral-monitor-lite
-// @version      0.2.9
+// @version      0.2.10
 // @description  X timeline velocity badges, bookmark counts, and copy tweet as Markdown. No image viewer.
 // @match        https://x.com/*
 // @match        https://pro.x.com/*
@@ -35,6 +35,12 @@
  *     like          [data-engagement-action="like"]
  *     bookmark      NO data-engagement-action -> button[aria-label="书签"] / "Bookmark" /
  *                   "已添加书签" / "Remove bookmark"
+ *                   NOTE: the timeline renders no count here (we inject one); the
+ *                   detail view paints its own native count beside the icon, so
+ *                   skip injection whenever a native number is already present.
+ *   action bar group  NOT always the first [role=group] in the article: media
+ *                   ("视频") and quoted tweets carry their own groups; anchor on
+ *                   the share control's group instead.
  *     share         [data-engagement-action="share"]
  *   share menu      [role="menu"][data-slot="xds-menu-content"]
  *     item          [role="menuitem"][data-slot="xds-menu-item"]
@@ -464,11 +470,24 @@
     return null;
   }
 
+  function findActionBar(article) {
+    // The FIRST [role=group] in an article is not always the action bar: X wraps
+    // the media player controls in their own group (aria-label "视频"/"Video"),
+    // and quoted tweets carry theirs. Anchor on the share control's group first.
+    const share = article.querySelector(SEL.share);
+    const viaShare = share?.closest('[role="group"]');
+    if (viaShare && article.contains(viaShare)) return viaShare;
+    return [...article.querySelectorAll(SEL.group)]
+      .find((g) => g.querySelector(SEL.engagement)
+        || /回复|收藏|书签|点赞|repl|like|bookmark/i.test(g.getAttribute('aria-label') || ''))
+      || null;
+  }
+
   function findBookmarkButton(article) {
     // XDS puts data-engagement-action on the WRAPPER div, not the control, so
     // resolve wrapper -> inner button. [role=group] scoping avoids picking a
     // bookmark control inside a quoted tweet.
-    const bar = article.querySelector(SEL.group);
+    const bar = findActionBar(article);
     const scope = bar || article;
     const wrap = scope.querySelector('[data-engagement-action="bookmark"]');
     const fromWrap = wrap?.querySelector('button, [role="button"]') || (wrap?.matches?.('button, [role="button"]') ? wrap : null);
@@ -486,7 +505,7 @@
   }
 
   function getArticleFallbackData(article, permalink, id) {
-    const groupLabel = article.querySelector(SEL.group)?.getAttribute('aria-label') || '';
+    const groupLabel = findActionBar(article)?.getAttribute('aria-label') || '';
     const counts = parseActionGroupLabel(groupLabel);
     const dateLink = findDateLink(article, permalink ? [permalink] : []);
     const createdAt = dateLink ? relativeTimeToIso(dateLink.textContent) : '';
@@ -736,11 +755,44 @@
     if (badge.title !== title) badge.title = title;
   }
 
+  const NUMERIC_TEXT = /^\d[\d.,]*\s*(?:万|萬|亿|億|[kmb])?$/i;
+
+  // The detail view already paints the bookmark count itself (white text beside
+  // the icon). Detect it so we never append a second copy next to it.
+  function readNativeBookmarkCount(button) {
+    const candidates = button.querySelectorAll(
+      ':scope > span, :scope > div, .x-engagement-pill > span, .x-engagement-pill > div'
+    );
+    for (const el of candidates) {
+      if (el.matches('.xvl-bookmark-count, .xvm-bookmark-count')) continue;
+      if (el.closest('svg') || el.querySelector('svg')) continue;
+      const text = el.textContent.trim();
+      if (!NUMERIC_TEXT.test(text)) continue;
+      const value = parseHumanNumber(text);
+      if (Number.isFinite(value)) return value;
+    }
+    const pill = button.querySelector('.x-engagement-pill');
+    for (const child of pill?.childNodes || []) {
+      if (child.nodeType !== Node.TEXT_NODE) continue;
+      const text = child.textContent.trim();
+      if (!NUMERIC_TEXT.test(text)) continue;
+      const value = parseHumanNumber(text);
+      if (Number.isFinite(value)) return value;
+    }
+    return null;
+  }
+
   function renderBookmarkCount(article, data) {
-    const count = Number(data.bookmarks || 0);
     const button = findBookmarkButton(article);
     if (!button) return;
 
+    // Native count present -> drop ours so we do not print "51 51".
+    if (readNativeBookmarkCount(button) !== null) {
+      button.querySelector('.xvl-bookmark-count')?.remove();
+      return;
+    }
+
+    const count = Number(data.bookmarks || 0);
     if (button.querySelector('.xvm-bookmark-count')) return;
 
     let node = button.querySelector('.xvl-bookmark-count');
