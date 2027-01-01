@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Viral Monitor Lite
 // @namespace    local.codex.x-viral-monitor-lite
-// @version      0.2.10
+// @version      0.2.11
 // @description  X timeline velocity badges, bookmark counts, and copy tweet as Markdown. No image viewer.
 // @match        https://x.com/*
 // @match        https://pro.x.com/*
@@ -144,10 +144,12 @@
 .xvl-bookmark-count {
   margin-left: 4px;
   min-width: 0;
-  color: rgb(83, 100, 113);
-  font: inherit;
-  line-height: inherit;
-  font-size: 13px;
+  white-space: nowrap;
+  /* Match X's own counter: inherit theme color, take size/line-height from the
+     copied .text-subtext2 class, and let syncBookmarkCountStyle() fill in exact
+     font metrics from a sibling native count so dark/light both line up. */
+  color: inherit;
+  font-family: inherit;
   font-variant-numeric: tabular-nums;
 }
 .xvl-copy-md-source {
@@ -782,6 +784,22 @@
     return null;
   }
 
+  // Copy the exact rendered style of a native counter (reply/like) in the same
+  // action bar so our bookmark number is indistinguishable in any theme.
+  function syncBookmarkCountStyle(node, button) {
+    const bar = button.closest('[role="group"]');
+    const ref = bar?.querySelector('.x-animated-count-visual')
+      || bar?.querySelector('.inline-flex.tabular-nums span');
+    if (!ref) return;
+    const cs = getComputedStyle(ref);
+    // Copy type metrics only; color stays `inherit` so a theme switch updates it.
+    // Leave line-height to the .text-subtext2 class so the box height matches the
+    // native wrapper (which carries that class' 17.6px line box).
+    const props = ['fontSize', 'fontWeight', 'fontFamily',
+      'fontVariantNumeric', 'letterSpacing'];
+    for (const prop of props) node.style[prop] = cs[prop];
+  }
+
   function renderBookmarkCount(article, data) {
     const button = findBookmarkButton(article);
     if (!button) return;
@@ -802,11 +820,15 @@
     }
     if (!node) {
       node = document.createElement('span');
-      node.className = 'xvl-bookmark-count';
+      // Borrow X's own counter classes (tabular figures + subtext token) so the
+      // number inherits the exact theme color/size; .xvl-bookmark-count keeps it
+      // identifiable and syncBookmarkCountStyle() fills any metric the classes miss.
+      node.className = 'xvl-bookmark-count inline-flex tabular-nums text-subtext2';
       // XDS buttons: <button><span.x-engagement-pill><svg/></span></button>.
       // Append next to the icon inside the pill so it lines up with the like count.
       const pill = button.querySelector('.x-engagement-pill') || button.querySelector(':scope > div') || button;
       pill.appendChild(node);
+      syncBookmarkCountStyle(node, button);
     }
     const text = formatCompact(count);
     const title = `${count.toLocaleString()} 书签`;
